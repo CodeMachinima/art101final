@@ -6,11 +6,9 @@ export const movementSpeeds = Object.freeze({
 
 export const recorderGaze = Object.freeze({
   durationMs: 10000,
-  damagePerSecond: 10,
-  damageIntervalMs: 1000,
-  maxDistance: 26,
+  damagePerInterval: 10,
+  damageIntervalMs: 3000,
   maxPoseAgeMs: 250,
-  angleRadians: Math.PI / 10,
 });
 
 export const playerRoles = Object.freeze({

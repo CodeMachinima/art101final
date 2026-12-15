@@ -16,9 +16,8 @@ const maxShotRange = 160;
 const punchRange = 1.8;
 const talkDurationMs = 5000;
 const talkCooldownMs = 3000;
-const talkBubbleHeight = 3.2;
-const talkAimTolerance = Math.cos(Math.PI / 18);
-const recorderGazeTolerance = Math.cos(recorderGaze.angleRadians);
+const talkBubbleHeight = 2.8;
+const cameraVerticalFov = 74 * Math.PI / 180;
 const assets = new Map([
   ["/", ["index.html", "text/html; charset=utf-8"]],
   ["/index.html", ["index.html", "text/html; charset=utf-8"]],
@@ -48,7 +47,9 @@ function hasValidPose(message) {
 function isMonsterPose(message) {
   return message?.type === "monster-pose"
     && hasValidPose(message)
-    && typeof message.moving === "boolean";
+    && typeof message.moving === "boolean"
+    && (message.viewAspect === undefined
+      || (Number.isFinite(message.viewAspect) && message.viewAspect > 0 && message.viewAspect <= 10));
 }
 
 function isPlayerPose(message) {
@@ -407,48 +408,40 @@ export function createProjectServer({
     }
   }
 
-  function isLookingAtTalkBubble(monsterPose, speakerPose) {
+  function isPointOnMonsterScreen(monsterPose, target) {
     const direction = {
-      x: speakerPose.position.x - monsterPose.position.x,
-      y: talkBubbleHeight - 1.68,
-      z: speakerPose.position.z - monsterPose.position.z,
+      x: target.x - monsterPose.position.x,
+      y: target.y - 1.68,
+      z: target.z - monsterPose.position.z,
     };
-    const distance = Math.hypot(direction.x, direction.y, direction.z);
-    if (distance === 0) return false;
-
     const cosPitch = Math.cos(monsterPose.pitch);
-    const viewDirection = {
+    const forward = {
       x: -Math.sin(monsterPose.yaw) * cosPitch,
       y: Math.sin(monsterPose.pitch),
       z: -Math.cos(monsterPose.yaw) * cosPitch,
     };
-    const dot = (
-      direction.x * viewDirection.x
-      + direction.y * viewDirection.y
-      + direction.z * viewDirection.z
-    ) / distance;
-    return dot >= talkAimTolerance;
+    const right = { x: Math.cos(monsterPose.yaw), y: 0, z: -Math.sin(monsterPose.yaw) };
+    const up = {
+      x: Math.sin(monsterPose.yaw) * Math.sin(monsterPose.pitch),
+      y: cosPitch,
+      z: Math.cos(monsterPose.yaw) * Math.sin(monsterPose.pitch),
+    };
+    const depth = direction.x * forward.x + direction.y * forward.y + direction.z * forward.z;
+    if (depth <= 0) return false;
+
+    const halfHeight = depth * Math.tan(cameraVerticalFov / 2);
+    const halfWidth = halfHeight * (monsterPose.viewAspect ?? 1);
+    const horizontalOffset = direction.x * right.x + direction.y * right.y + direction.z * right.z;
+    const verticalOffset = direction.x * up.x + direction.y * up.y + direction.z * up.z;
+    return Math.abs(horizontalOffset) <= halfWidth && Math.abs(verticalOffset) <= halfHeight;
   }
 
-  function checkTalkHit() {
-    if (!activeTalk) return;
-    const currentTime = now();
-    if (currentTime >= activeTalk.endsAt) {
-      activeTalk = null;
-      return;
-    }
-    if (phase !== "playing" || activeTalk.damageApplied || !latestMonsterPose) return;
-
-    const speakerPose = latestPlayerPoses.get("talker") ?? activeTalk.speakerPose;
-    if (!isLookingAtTalkBubble(latestMonsterPose, speakerPose)) return;
-
-    activeTalk.damageApplied = true;
-    health = Math.max(0, health - 10);
-    if (health === 0) {
-      endGame("monster-stopped");
-    } else {
-      sendToReceivers(getGameState());
-    }
+  function isTalkBubbleVisible(monsterPose, speakerPose) {
+    return isPointOnMonsterScreen(monsterPose, {
+      x: speakerPose.position.x,
+      y: talkBubbleHeight,
+      z: speakerPose.position.z,
+    });
   }
 
   function isLookingAtRecordingPhone(monsterPose, recorderPose) {
@@ -459,21 +452,11 @@ export function createProjectServer({
       y: 1.28 - 1.68,
       z: recorderPose.position.z - 0.34 * recorderSin - 0.27 * recorderCos - monsterPose.position.z,
     };
-    const distance = Math.hypot(direction.x, direction.y, direction.z);
-    if (distance === 0 || distance > recorderGaze.maxDistance) return false;
-
-    const cosPitch = Math.cos(monsterPose.pitch);
-    const viewDirection = {
-      x: -Math.sin(monsterPose.yaw) * cosPitch,
-      y: Math.sin(monsterPose.pitch),
-      z: -Math.cos(monsterPose.yaw) * cosPitch,
-    };
-    const dot = (
-      direction.x * viewDirection.x
-      + direction.y * viewDirection.y
-      + direction.z * viewDirection.z
-    ) / distance;
-    return dot >= recorderGazeTolerance;
+    return isPointOnMonsterScreen(monsterPose, {
+      x: monsterPose.position.x + direction.x,
+      y: 1.68 + direction.y,
+      z: monsterPose.position.z + direction.z,
+    });
   }
 
   function resetRecorderStare() {
@@ -506,7 +489,7 @@ export function createProjectServer({
     const damageTicks = Math.floor(
       (currentTime - nextRecorderDamageAt) / recorderGaze.damageIntervalMs,
     ) + 1;
-    health = Math.max(0, health - damageTicks * recorderGaze.damagePerSecond);
+    health = Math.max(0, health - damageTicks * recorderGaze.damagePerInterval);
     nextRecorderDamageAt += damageTicks * recorderGaze.damageIntervalMs;
     if (health === 0) {
       endGame("monster-stopped");
@@ -547,7 +530,6 @@ export function createProjectServer({
       talkId: nextTalkId,
       lineId: message.lineId,
       endsAt: currentTime + talkDurationMs,
-      damageApplied: false,
       speakerPose,
     };
     nextTalkAt = activeTalk.endsAt + talkCooldownMs;
@@ -560,7 +542,14 @@ export function createProjectServer({
       cooldownMs: talkCooldownMs,
     });
     nextTalkId += 1;
-    checkTalkHit();
+    if (latestMonsterPose && isTalkBubbleVisible(latestMonsterPose, speakerPose)) {
+      health = Math.max(0, health - 10);
+      if (health === 0) {
+        endGame("monster-stopped");
+      } else {
+        sendToReceivers(getGameState());
+      }
+    }
   }
 
   function createActiveTalkMessage() {
@@ -682,6 +671,7 @@ export function createProjectServer({
           yaw: message.yaw,
           pitch: message.pitch,
           moving: message.moving,
+          ...(message.viewAspect === undefined ? {} : { viewAspect: message.viewAspect }),
         };
         latestMonsterPoseAt = now();
         const serializedPose = JSON.stringify(latestMonsterPose);
@@ -694,7 +684,6 @@ export function createProjectServer({
         if (phase === "playing" && message.position.z <= -130.5) {
           endGame("monster-escaped");
         }
-        checkTalkHit();
         checkRecorderStare();
         return;
       }
@@ -725,7 +714,6 @@ export function createProjectServer({
           receiver.send(serializedPose);
         }
       }
-      if (role === "talker") checkTalkHit();
       if (role === "recorder") checkRecorderStare();
     });
   });

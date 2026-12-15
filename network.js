@@ -18,7 +18,10 @@ function isPlayerPose(pose) {
 }
 
 function isMonsterPose(pose) {
-  return isPose(pose) && typeof pose.moving === "boolean";
+  return isPose(pose)
+    && typeof pose.moving === "boolean"
+    && (pose.viewAspect === undefined
+      || (Number.isFinite(pose.viewAspect) && pose.viewAspect > 0 && pose.viewAspect <= 10));
 }
 
 const shotDamage = { red: 10, blue: 25, green: 37, purple: 50 };

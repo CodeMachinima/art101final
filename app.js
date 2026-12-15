@@ -5,7 +5,6 @@ import {
   endingSequences,
   movementSpeeds,
   playerRoles,
-  recorderGaze,
   talkerLines,
 } from "./players.js";
 
@@ -310,7 +309,6 @@ const player = { x: 0, z: 6, yaw: 0, pitch: 0 };
 const keys = new Set();
 const movementSpeed = movementSpeeds.monster;
 let currentMovementSpeed = movementSpeed;
-let recorderStareStartedAt = null;
 const exitZ = -132;
 let gamePhase = "lobby";
 let isRoundOver = false;
@@ -549,7 +547,6 @@ function updateLook(deltaX, deltaY) {
 }
 
 const recorderCameraTarget = new THREE.Vector3();
-const monsterLookDirection = new THREE.Vector3();
 const speechBubbleAnchor = new THREE.Vector3();
 function isLookingAtRecordingPhone() {
   const recorder = players.get("recorder");
@@ -558,20 +555,12 @@ function isLookingAtRecordingPhone() {
   recorder.updateMatrixWorld(true);
   recorderCameraTarget.copy(recorder.userData.recordingTarget);
   recorder.localToWorld(recorderCameraTarget);
-  recorderCameraTarget.sub(camera.position);
-
-  if (recorderCameraTarget.lengthSq() > 26 * 26) return false;
-  camera.getWorldDirection(monsterLookDirection);
-  return recorderCameraTarget.normalize().dot(monsterLookDirection) >= Math.cos(THREE.MathUtils.degToRad(18));
-}
-
-function isSlowedByRecorder(currentTime) {
-  if (!isLookingAtRecordingPhone()) {
-    recorderStareStartedAt = null;
-    return false;
-  }
-  recorderStareStartedAt ??= currentTime;
-  return currentTime - recorderStareStartedAt >= recorderGaze.durationMs;
+  camera.updateMatrixWorld();
+  recorderCameraTarget.project(camera);
+  return recorderCameraTarget.z >= -1
+    && recorderCameraTarget.z <= 1
+    && Math.abs(recorderCameraTarget.x) <= 1
+    && Math.abs(recorderCameraTarget.y) <= 1;
 }
 
 function updateSpeechBubble() {
@@ -651,7 +640,7 @@ function animate() {
   strafe /= length;
 
   const targetSpeed = movementSpeed * (
-    isSlowedByRecorder(effectTime) ? movementSpeeds.recorderSlowdown : 1
+    isLookingAtRecordingPhone() ? movementSpeeds.recorderSlowdown : 1
   );
   currentMovementSpeed = THREE.MathUtils.damp(currentMovementSpeed, targetSpeed, 5, delta);
   const step = gamePhase !== "playing" || isRoundOver ? 0 : currentMovementSpeed * delta;
@@ -702,6 +691,7 @@ function animate() {
       yaw: player.yaw + yawShake,
       pitch: THREE.MathUtils.clamp(player.pitch + pitchShake, -1.08, 1.08),
       moving: !isRoundOver && (forward !== 0 || strafe !== 0),
+      viewAspect: camera.aspect,
     });
     lastPoseSentAt = time;
   }
