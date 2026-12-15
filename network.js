@@ -11,6 +11,10 @@ function isPlayerPose(pose) {
     && typeof pose.moving === "boolean";
 }
 
+function isMonsterPose(pose) {
+  return isPose(pose) && typeof pose.moving === "boolean";
+}
+
 export function connectPoseSocket(role, { onMonsterPose, onPlayerPose, onStatus }) {
   const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
   const url = `${protocol}//${window.location.host}/?role=${encodeURIComponent(role)}`;
@@ -38,7 +42,7 @@ export function connectPoseSocket(role, { onMonsterPose, onPlayerPose, onStatus 
       }
 
       if (message?.type === "monster-pose") {
-        if (!isPose(message)) {
+        if (!isMonsterPose(message)) {
           console.warn("Ignoring malformed monster pose from WebSocket server.");
           return;
         }

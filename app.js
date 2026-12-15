@@ -306,6 +306,7 @@ function animate() {
       position: { x: player.x, z: player.z },
       yaw: player.yaw,
       pitch: player.pitch,
+      moving: forward !== 0 || strafe !== 0,
     });
     lastPoseSentAt = time;
   }

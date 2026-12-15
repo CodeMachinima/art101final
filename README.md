@@ -1,6 +1,6 @@
 # Role selection, WebSocket hallway, and space receivers
 
-A black role-selection screen with five icon tiles. Select **The Monster** to enter the monster's first-person Three.js hallway, or select one of the four receiver roles to see that astronaut's first-person view of the monster in space.
+A black role-selection screen with five icon tiles. Select **The Monster** to enter the monster's first-person Three.js hallway, or select one of the four receiver roles to see that astronaut's first-person view of the monster and Earth at the end of the space walkway.
 
 ## Run it
 
@@ -22,7 +22,8 @@ Pose messages use these JSON shapes:
   "type": "monster-pose",
   "position": { "x": 0, "z": 6 },
   "yaw": 0,
-  "pitch": 0
+  "pitch": 0,
+  "moving": true
 }
 ```
 

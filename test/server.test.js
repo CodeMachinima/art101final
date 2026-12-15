@@ -61,10 +61,19 @@ test("relays monster and receiver poses, including the latest poses for new clie
     position: { x: 1.25, z: 5.5 },
     yaw: -0.3,
     pitch: 0.12,
+    moving: false,
   };
 
   monster.socket.send(JSON.stringify(monsterPose));
   assert.deepEqual(await recorder.nextMessage(), monsterPose);
+
+  const movedMonsterPose = {
+    ...monsterPose,
+    position: { x: 1.25, z: 4.7 },
+    moving: true,
+  };
+  monster.socket.send(JSON.stringify(movedMonsterPose));
+  assert.deepEqual(await recorder.nextMessage(), movedMonsterPose);
 
   const playerPose = {
     type: "player-pose",
@@ -78,7 +87,7 @@ test("relays monster and receiver poses, including the latest poses for new clie
   assert.deepEqual(await monster.nextMessage(), playerPose);
 
   const talker = await connectRole(socketUrl, "talker");
-  assert.deepEqual(await talker.nextMessage(), monsterPose);
+  assert.deepEqual(await talker.nextMessage(), movedMonsterPose);
   assert.deepEqual(await talker.nextMessage(), playerPose);
 });
 
@@ -87,6 +96,21 @@ test("rejects receiver clients publishing monster poses", async (t) => {
   const receiver = await connectRole(socketUrl, "shooter");
   const closed = once(receiver.socket, "close");
   receiver.socket.send(JSON.stringify({
+    type: "monster-pose",
+    position: { x: 0, z: 6 },
+    yaw: 0,
+    pitch: 0,
+  }));
+
+  const [code] = await closed;
+  assert.equal(code, 1008);
+});
+
+test("rejects monster poses without movement state", async (t) => {
+  const { socketUrl } = await startProjectServer(t);
+  const monster = await connectRole(socketUrl, "monster");
+  const closed = once(monster.socket, "close");
+  monster.socket.send(JSON.stringify({
     type: "monster-pose",
     position: { x: 0, z: 6 },
     yaw: 0,

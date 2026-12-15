@@ -33,7 +33,9 @@ function hasValidPose(message) {
 }
 
 function isMonsterPose(message) {
-  return message?.type === "monster-pose" && hasValidPose(message);
+  return message?.type === "monster-pose"
+    && hasValidPose(message)
+    && typeof message.moving === "boolean";
 }
 
 function isPlayerPose(message) {
@@ -122,6 +124,7 @@ export function createProjectServer() {
           position: { x: message.position.x, z: message.position.z },
           yaw: message.yaw,
           pitch: message.pitch,
+          moving: message.moving,
         };
         const serializedPose = JSON.stringify(latestMonsterPose);
 

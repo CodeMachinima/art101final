@@ -105,6 +105,98 @@ function addSpace() {
   }
 }
 
+function createEarthTexture() {
+  const canvas = document.createElement("canvas");
+  canvas.width = 1024;
+  canvas.height = 512;
+  const context = canvas.getContext("2d");
+  if (!context) throw new Error("Unable to create the Earth texture canvas.");
+
+  const ocean = context.createLinearGradient(0, 0, 0, canvas.height);
+  ocean.addColorStop(0, "#123a79");
+  ocean.addColorStop(0.5, "#1675b8");
+  ocean.addColorStop(1, "#071d50");
+  context.fillStyle = ocean;
+  context.fillRect(0, 0, canvas.width, canvas.height);
+
+  const continents = [
+    [[72, 98], [112, 62], [176, 54], [210, 78], [256, 83], [278, 112], [244, 139], [220, 171], [185, 164], [164, 196], [133, 176], [124, 144], [91, 137]],
+    [[226, 186], [260, 195], [280, 226], [271, 263], [256, 297], [245, 344], [224, 386], [211, 351], [205, 308], [213, 271], [201, 231]],
+    [[325, 78], [354, 53], [391, 58], [408, 81], [393, 107], [361, 111], [340, 99]],
+    [[420, 116], [446, 94], [485, 98], [512, 120], [499, 144], [473, 148], [457, 174], [435, 157]],
+    [[451, 164], [491, 155], [520, 177], [531, 215], [514, 256], [503, 306], [475, 348], [458, 320], [445, 275], [430, 236], [437, 196]],
+    [[505, 113], [554, 91], [616, 82], [674, 96], [727, 91], [776, 109], [837, 102], [890, 129], [868, 158], [814, 164], [784, 191], [737, 183], [698, 205], [657, 188], [621, 199], [592, 174], [551, 179], [523, 152]],
+    [[732, 272], [768, 252], [815, 262], [839, 284], [822, 311], [783, 316], [750, 300]],
+    [[115, 207], [149, 196], [166, 213], [156, 235], [129, 233]],
+  ];
+
+  for (const points of continents) {
+    context.beginPath();
+    points.forEach(([x, y], index) => {
+      if (index === 0) context.moveTo(x, y);
+      else context.lineTo(x, y);
+    });
+    context.closePath();
+    context.fillStyle = "#579255";
+    context.fill();
+    context.strokeStyle = "#9bbd70";
+    context.lineWidth = 3;
+    context.stroke();
+  }
+
+  context.fillStyle = "#dce9e7";
+  context.beginPath();
+  context.ellipse(510, 491, 315, 25, 0, 0, Math.PI * 2);
+  context.fill();
+
+  context.save();
+  context.strokeStyle = "rgba(255, 255, 255, 0.38)";
+  context.lineWidth = 9;
+  for (const y of [65, 151, 246, 357]) {
+    context.beginPath();
+    context.moveTo(0, y);
+    context.bezierCurveTo(250, y - 28, 380, y + 34, 610, y - 4);
+    context.bezierCurveTo(790, y - 30, 900, y + 16, 1024, y - 2);
+    context.stroke();
+  }
+  context.restore();
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = renderer.capabilities.getMaxAnisotropy();
+  return texture;
+}
+
+function addEarth() {
+  const earth = new THREE.Group();
+  earth.position.set(0, 13, -145);
+  scene.add(earth);
+
+  const globe = new THREE.Mesh(
+    new THREE.SphereGeometry(12, 48, 32),
+    new THREE.MeshStandardMaterial({
+      map: createEarthTexture(),
+      roughness: 0.92,
+      metalness: 0,
+    }),
+  );
+  globe.castShadow = true;
+  globe.receiveShadow = true;
+  earth.add(globe);
+
+  const atmosphere = new THREE.Mesh(
+    new THREE.SphereGeometry(12.45, 40, 28),
+    new THREE.MeshBasicMaterial({
+      color: 0x4caeff,
+      side: THREE.BackSide,
+      transparent: true,
+      opacity: 0.19,
+      depthWrite: false,
+    }),
+  );
+  earth.add(atmosphere);
+}
+
 function addAstronaut(x, z, suitColor, isSelected) {
   const group = new THREE.Group();
   group.position.set(x, 0, z);
@@ -196,6 +288,7 @@ function addMonster() {
   group.rotation.y = Math.PI;
   group.scale.setScalar(1.4);
   scene.add(group);
+  const limbs = { arms: [], legs: [] };
 
   const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.44, 0.72, 5, 10), materials.monster);
   torso.position.y = 1.38;
@@ -236,6 +329,7 @@ function addMonster() {
     arm.rotation.z = side * -0.22;
     arm.castShadow = true;
     group.add(arm);
+    limbs.arms.push(arm);
 
     const claw = new THREE.Mesh(
       new THREE.ConeGeometry(0.12, 0.38, 7),
@@ -249,6 +343,7 @@ function addMonster() {
     leg.position.set(side * 0.23, 0.48, 0.02);
     leg.castShadow = true;
     group.add(leg);
+    limbs.legs.push(leg);
 
     for (let tooth = 0; tooth < 3; tooth += 1) {
       const fang = new THREE.Mesh(
@@ -261,6 +356,7 @@ function addMonster() {
     }
   }
 
+  group.userData.limbs = limbs;
   return group;
 }
 
@@ -279,6 +375,7 @@ function animateWalking(group, delta) {
 }
 
 addSpace();
+addEarth();
 const team = [
   ...Object.entries(playerRoles).map(([role, player]) => ({ role, ...player })),
 ];
@@ -304,6 +401,7 @@ const poseConnection = connectPoseSocket(selectedRoleKey, {
     monster.position.set(pose.position.x, 0, pose.position.z);
     monster.rotation.y = pose.yaw + Math.PI;
     monster.userData.head.rotation.x = pose.pitch;
+    monster.userData.isMoving = pose.moving;
   },
   onPlayerPose(pose) {
     if (pose.role === selectedRoleKey) return;
@@ -387,14 +485,11 @@ function animate() {
   const time = clock.elapsedTime;
   if (!hasRemoteMonsterPose) {
     monster.position.z = 6 + Math.min(time * 0.12, 3);
+    monster.userData.isMoving = true;
   }
   monsterLight.position.set(monster.position.x, 2.3, monster.position.z);
   astronauts.forEach((astronaut) => animateWalking(astronaut, delta));
-  monster.children.forEach((part) => {
-    if (part.geometry?.type === "CapsuleGeometry" && part.position.y < 0.7) {
-      part.rotation.x = Math.sin(time * 1.5) * 0.11;
-    }
-  });
+  animateWalking(monster, delta);
 
   if (time - lastPoseSentAt >= 0.05) {
     poseConnection.sendPlayerPose({
