@@ -4,8 +4,8 @@ import test from "node:test";
 import WebSocket from "ws";
 import { createProjectServer } from "../server.js";
 
-async function startProjectServer(t) {
-  const project = createProjectServer();
+async function startProjectServer(t, options) {
+  const project = createProjectServer(options);
   await new Promise((resolve, reject) => {
     project.httpServer.once("error", reject);
     project.httpServer.listen(0, "127.0.0.1", resolve);
@@ -41,6 +41,7 @@ async function connectRole(socketUrl, role) {
   await once(socket, "open");
   return {
     socket,
+    messages,
     nextMessage() {
       if (messages.length) return Promise.resolve(messages.shift());
       return new Promise((resolve) => waiters.push(resolve));
@@ -56,6 +57,12 @@ test("relays monster and receiver poses, including the latest poses for new clie
 
   const monster = await connectRole(socketUrl, "monster");
   const recorder = await connectRole(socketUrl, "recorder");
+  assert.deepEqual(await recorder.nextMessage(), {
+    type: "game-state",
+    maxHealth: 1000,
+    health: 1000,
+    phase: "playing",
+  });
   const monsterPose = {
     type: "monster-pose",
     position: { x: 1.25, z: 5.5 },
@@ -88,6 +95,12 @@ test("relays monster and receiver poses, including the latest poses for new clie
   assert.deepEqual(await monster.nextMessage(), playerPose);
 
   const talker = await connectRole(socketUrl, "talker");
+  assert.deepEqual(await talker.nextMessage(), {
+    type: "game-state",
+    maxHealth: 1000,
+    health: 1000,
+    phase: "playing",
+  });
   assert.deepEqual(await talker.nextMessage(), movedMonsterPose);
   assert.deepEqual(await talker.nextMessage(), playerPose);
 
@@ -143,4 +156,205 @@ test("rejects recording state from roles other than the recorder", async (t) => 
 
   const [code] = await closed;
   assert.equal(code, 1008);
+});
+
+test("resolves shooter hits, enforces reload, and shares health only with receiver roles", async (t) => {
+  let currentTime = 1000;
+  const randomValues = [0.59, 0.6, 0.85, 0.95];
+  const { socketUrl } = await startProjectServer(t, {
+    now: () => currentTime,
+    random: () => randomValues.shift() ?? 0,
+  });
+  const monster = await connectRole(socketUrl, "monster");
+  const shooter = await connectRole(socketUrl, "shooter");
+  const receivers = [
+    shooter,
+    await connectRole(socketUrl, "recorder"),
+    await connectRole(socketUrl, "uncontrollable"),
+    await connectRole(socketUrl, "talker"),
+  ];
+  const initialGameState = {
+    type: "game-state",
+    maxHealth: 1000,
+    health: 1000,
+    phase: "playing",
+  };
+  for (const receiver of receivers) {
+    assert.deepEqual(await receiver.nextMessage(), initialGameState);
+  }
+
+  const monsterPose = {
+    type: "monster-pose",
+    position: { x: 0, z: 6 },
+    yaw: 0,
+    pitch: 0,
+    moving: false,
+  };
+  monster.socket.send(JSON.stringify(monsterPose));
+  for (const receiver of receivers) {
+    assert.deepEqual(await receiver.nextMessage(), monsterPose);
+  }
+
+  const shooterPose = {
+    type: "player-pose",
+    role: "shooter",
+    position: { x: -1.12, z: 9.5 },
+    yaw: Math.atan2(-1.12, 3.5),
+    pitch: 0,
+    moving: false,
+    recording: false,
+  };
+  shooter.socket.send(JSON.stringify(shooterPose));
+  assert.deepEqual(await monster.nextMessage(), shooterPose);
+  for (const receiver of receivers.slice(1)) {
+    assert.deepEqual(await receiver.nextMessage(), shooterPose);
+  }
+
+  const expectedHits = [
+    { color: "red", damage: 10, health: 990 },
+    { color: "blue", damage: 25, health: 965 },
+    { color: "purple", damage: 50, health: 915 },
+    { color: "green", damage: 37, health: 878 },
+  ];
+  for (const [index, expected] of expectedHits.entries()) {
+    if (index > 0) currentTime += 5000;
+    shooter.socket.send(JSON.stringify({ type: "fire" }));
+
+    const shot = await shooter.nextMessage();
+    assert.equal(shot.type, "shot-fired");
+    assert.equal(shot.color, expected.color);
+    assert.equal(shot.damage, expected.damage);
+    assert.equal(shot.hit, true);
+    assert.equal(shot.impact.z > 6, true);
+    assert.deepEqual(await monster.nextMessage(), shot);
+    assert.equal(Object.hasOwn(shot, "health"), false);
+
+    for (const receiver of receivers.slice(1)) {
+      assert.deepEqual(await receiver.nextMessage(), shot);
+      assert.deepEqual(await receiver.nextMessage(), {
+        type: "game-state",
+        maxHealth: 1000,
+        health: expected.health,
+        phase: "playing",
+      });
+    }
+    assert.deepEqual(await shooter.nextMessage(), {
+      type: "game-state",
+      maxHealth: 1000,
+      health: expected.health,
+      phase: "playing",
+    });
+
+    if (index === 0) {
+      currentTime += 1;
+      shooter.socket.send(JSON.stringify({ type: "fire" }));
+      assert.deepEqual(await shooter.nextMessage(), {
+        type: "shot-rejected",
+        reason: "reloading",
+        retryAfterMs: 4999,
+      });
+    }
+  }
+
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.deepEqual(monster.messages, []);
+});
+
+test("rejects shots from non-shooter roles", async (t) => {
+  const { socketUrl } = await startProjectServer(t);
+  const recorder = await connectRole(socketUrl, "recorder");
+  const closed = once(recorder.socket, "close");
+  recorder.socket.send(JSON.stringify({ type: "fire" }));
+
+  const [code] = await closed;
+  assert.equal(code, 1008);
+});
+
+test("announces monster escape without sending its health to the monster role", async (t) => {
+  const { socketUrl } = await startProjectServer(t);
+  const monster = await connectRole(socketUrl, "monster");
+  const recorder = await connectRole(socketUrl, "recorder");
+  await recorder.nextMessage();
+
+  const exitPose = {
+    type: "monster-pose",
+    position: { x: 0, z: -130.5 },
+    yaw: 0,
+    pitch: 0,
+    moving: true,
+  };
+  monster.socket.send(JSON.stringify(exitPose));
+
+  assert.deepEqual(await recorder.nextMessage(), exitPose);
+  assert.deepEqual(await recorder.nextMessage(), {
+    type: "game-state",
+    maxHealth: 1000,
+    health: 1000,
+    phase: "monster-escaped",
+  });
+  const monsterResult = await monster.nextMessage();
+  assert.deepEqual(monsterResult, { type: "round-over", outcome: "monster-escaped" });
+  assert.equal(Object.hasOwn(monsterResult, "health"), false);
+});
+
+test("stops the monster when its shared health reaches zero", async (t) => {
+  let currentTime = 1000;
+  const { socketUrl } = await startProjectServer(t, {
+    now: () => currentTime,
+    random: () => 0.9,
+  });
+  const monster = await connectRole(socketUrl, "monster");
+  const shooter = await connectRole(socketUrl, "shooter");
+  await shooter.nextMessage();
+
+  monster.socket.send(JSON.stringify({
+    type: "monster-pose",
+    position: { x: 0, z: 6 },
+    yaw: 0,
+    pitch: 0,
+    moving: false,
+  }));
+  await shooter.nextMessage();
+  shooter.socket.send(JSON.stringify({
+    type: "player-pose",
+    role: "shooter",
+    position: { x: 0, z: 10 },
+    yaw: 0,
+    pitch: 0,
+    moving: false,
+    recording: false,
+  }));
+  await monster.nextMessage();
+
+  for (let shotIndex = 0; shotIndex < 20; shotIndex += 1) {
+    shooter.socket.send(JSON.stringify({ type: "fire" }));
+    const shot = await shooter.nextMessage();
+    assert.equal(shot.type, "shot-fired");
+    assert.equal(shot.color, "purple");
+    assert.equal(shot.damage, 50);
+    assert.equal(shot.hit, true);
+    assert.equal((await monster.nextMessage()).type, "shot-fired");
+
+    const health = 1000 - (shotIndex + 1) * 50;
+    const phase = health === 0 ? "monster-stopped" : "playing";
+    assert.deepEqual(await shooter.nextMessage(), {
+      type: "game-state",
+      maxHealth: 1000,
+      health,
+      phase,
+    });
+
+    if (health === 0) {
+      assert.deepEqual(await shooter.nextMessage(), {
+        type: "round-over",
+        outcome: "monster-stopped",
+      });
+      assert.deepEqual(await monster.nextMessage(), {
+        type: "round-over",
+        outcome: "monster-stopped",
+      });
+    } else {
+      currentTime += 5000;
+    }
+  }
 });

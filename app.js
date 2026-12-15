@@ -4,6 +4,7 @@ import { playerRoles } from "./players.js";
 
 const mount = document.querySelector("#scene");
 const connectionStatus = document.querySelector("#connection-status");
+const roundOutcome = document.querySelector("#round-outcome");
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0xbcbcbc);
@@ -139,7 +140,7 @@ function addExitLight() {
   addBox(5.4, 0.16, 0.7, materials.light, 0, 4.75, -131.8);
 }
 
-function addPlaceholderPerson(x, z, color, isRecorder) {
+function addPlaceholderPerson(x, z, color, isRecorder, isShooter) {
   const group = new THREE.Group();
   group.position.set(x, 0, z);
   scene.add(group);
@@ -216,6 +217,25 @@ function addPlaceholderPerson(x, z, color, isRecorder) {
     group.userData.recordingTarget = new THREE.Vector3(0.34, 1.28, -0.27);
   }
 
+  if (isShooter) {
+    const tubeMaterial = new THREE.MeshStandardMaterial({ color: 0xddd2bb, roughness: 0.88 });
+    const tubeRingMaterial = new THREE.MeshStandardMaterial({ color: 0x736c5f, roughness: 0.76 });
+    const tube = new THREE.Group();
+    tube.position.set(0, 2.03, -0.2);
+    group.add(tube);
+
+    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.07, 0.28, 10), tubeMaterial);
+    barrel.rotation.x = -Math.PI / 2;
+    barrel.position.z = -0.11;
+    barrel.castShadow = true;
+    tube.add(barrel);
+
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(0.06, 0.012, 6, 12), tubeRingMaterial);
+    rim.position.z = -0.255;
+    tube.add(rim);
+    group.userData.spitballTube = tube;
+  }
+
   group.userData.limbs = limbs;
   return group;
 }
@@ -223,7 +243,7 @@ function addPlaceholderPerson(x, z, color, isRecorder) {
 function addPlaceholders() {
   return new Map(Object.entries(playerRoles).map(([role, { x, z, color }]) => [
     role,
-    addPlaceholderPerson(x, z, color, role === "recorder"),
+    addPlaceholderPerson(x, z, color, role === "recorder", role === "shooter"),
   ]));
 }
 
@@ -252,6 +272,14 @@ const keys = new Set();
 const movementSpeed = 0.82;
 let currentMovementSpeed = movementSpeed;
 const exitZ = -132;
+let isRoundOver = false;
+const spitballs = [];
+const spitballColors = {
+  red: { color: 0xff3348, radius: 0.035 },
+  blue: { color: 0x39aaff, radius: 0.06 },
+  green: { color: 0x62f28a, radius: 0.09 },
+  purple: { color: 0xc36aff, radius: 0.13 },
+};
 const poseConnection = connectPoseSocket("monster", {
   onMonsterPose: () => {},
   onPlayerPose(pose) {
@@ -265,6 +293,41 @@ const poseConnection = connectPoseSocket("monster", {
       playerCharacter.userData.recordingLight.emissiveIntensity = pose.recording ? 3 : 0;
       playerCharacter.userData.recordingLight.color.set(pose.recording ? 0xffffff : 0x252525);
     }
+  },
+  onShotFired(shot) {
+    const shooter = players.get("shooter");
+    const ballStyle = spitballColors[shot.color];
+    if (!shooter || !ballStyle) return;
+
+    shooter.updateMatrixWorld(true);
+    const start = shooter.localToWorld(new THREE.Vector3(0, 2.03, -0.48));
+    const end = new THREE.Vector3(shot.impact.x, shot.impact.y, shot.impact.z);
+    const ball = new THREE.Mesh(
+      new THREE.SphereGeometry(ballStyle.radius, 10, 8),
+      new THREE.MeshStandardMaterial({
+        color: ballStyle.color,
+        emissive: ballStyle.color,
+        emissiveIntensity: 0.35,
+        roughness: 0.9,
+      }),
+    );
+    ball.castShadow = true;
+    scene.add(ball);
+    spitballs.push({
+      ball,
+      start,
+      end,
+      startedAt: performance.now(),
+      duration: Math.max(140, start.distanceTo(end) / 32 * 1000),
+    });
+  },
+  onRoundOver(result) {
+    isRoundOver = true;
+    keys.clear();
+    roundOutcome.hidden = false;
+    roundOutcome.textContent = result.outcome === "monster-stopped"
+      ? "YOU WERE STOPPED"
+      : "YOU REACHED THE EXIT";
   },
   onStatus(status) {
     const messages = {
@@ -354,7 +417,7 @@ function animate() {
 
   const targetSpeed = movementSpeed * (isLookingAtRecordingPhone() ? 0.65 : 1);
   currentMovementSpeed = THREE.MathUtils.damp(currentMovementSpeed, targetSpeed, 5, delta);
-  const step = currentMovementSpeed * delta;
+  const step = isRoundOver ? 0 : currentMovementSpeed * delta;
   player.x += (Math.cos(player.yaw) * strafe - Math.sin(player.yaw) * forward) * step;
   player.z += (-Math.sin(player.yaw) * strafe - Math.cos(player.yaw) * forward) * step;
   player.x = THREE.MathUtils.clamp(player.x, -4.85, 4.85);
@@ -362,13 +425,24 @@ function animate() {
   camera.position.set(player.x, 1.68, player.z);
 
   players.forEach((playerCharacter) => animateWalking(playerCharacter, delta));
+  for (let index = spitballs.length - 1; index >= 0; index -= 1) {
+    const projectile = spitballs[index];
+    const progress = (performance.now() - projectile.startedAt) / projectile.duration;
+    projectile.ball.position.lerpVectors(projectile.start, projectile.end, Math.min(progress, 1));
+    if (progress >= 1) {
+      scene.remove(projectile.ball);
+      projectile.ball.geometry.dispose();
+      projectile.ball.material.dispose();
+      spitballs.splice(index, 1);
+    }
+  }
 
   if (time - lastPoseSentAt >= 0.05) {
     poseConnection.sendMonsterPose({
       position: { x: player.x, z: player.z },
       yaw: player.yaw,
       pitch: player.pitch,
-      moving: forward !== 0 || strafe !== 0,
+      moving: !isRoundOver && (forward !== 0 || strafe !== 0),
     });
     lastPoseSentAt = time;
   }

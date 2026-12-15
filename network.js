@@ -16,7 +16,42 @@ function isMonsterPose(pose) {
   return isPose(pose) && typeof pose.moving === "boolean";
 }
 
-export function connectPoseSocket(role, { onMonsterPose, onPlayerPose, onStatus }) {
+const shotDamage = { red: 10, blue: 25, green: 37, purple: 50 };
+const gamePhases = new Set(["playing", "monster-stopped", "monster-escaped"]);
+const roundOutcomes = new Set(["monster-stopped", "monster-escaped"]);
+
+function isGameState(message) {
+  return Number.isInteger(message?.health)
+    && Number.isInteger(message?.maxHealth)
+    && message.health >= 0
+    && message.health <= message.maxHealth
+    && gamePhases.has(message.phase);
+}
+
+function isShotFired(message) {
+  const isPoint = (point) => Number.isFinite(point?.x)
+    && Number.isFinite(point?.y)
+    && Number.isFinite(point?.z);
+  return message?.role === "shooter"
+    && Number.isInteger(message.shotId)
+    && Object.hasOwn(shotDamage, message.color)
+    && message.damage === shotDamage[message.color]
+    && typeof message.hit === "boolean"
+    && isPoint(message.origin)
+    && isPoint(message.direction)
+    && isPoint(message.impact)
+    && Number.isFinite(message.reloadTimeMs);
+}
+
+export function connectPoseSocket(role, {
+  onMonsterPose,
+  onPlayerPose,
+  onGameState = () => {},
+  onShotFired = () => {},
+  onShotRejected = () => {},
+  onRoundOver = () => {},
+  onStatus,
+}) {
   const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
   const url = `${protocol}//${window.location.host}/?role=${encodeURIComponent(role)}`;
   let socket;
@@ -57,6 +92,42 @@ export function connectPoseSocket(role, { onMonsterPose, onPlayerPose, onStatus 
           return;
         }
         onPlayerPose(message);
+        return;
+      }
+
+      if (message?.type === "game-state") {
+        if (!isGameState(message)) {
+          console.warn("Ignoring malformed game state from WebSocket server.");
+          return;
+        }
+        onGameState(message);
+        return;
+      }
+
+      if (message?.type === "shot-fired") {
+        if (!isShotFired(message)) {
+          console.warn("Ignoring malformed shot event from WebSocket server.");
+          return;
+        }
+        onShotFired(message);
+        return;
+      }
+
+      if (message?.type === "shot-rejected") {
+        if (typeof message.reason !== "string" || !Number.isFinite(message.retryAfterMs)) {
+          console.warn("Ignoring malformed shot rejection from WebSocket server.");
+          return;
+        }
+        onShotRejected(message);
+        return;
+      }
+
+      if (message?.type === "round-over") {
+        if (!roundOutcomes.has(message.outcome)) {
+          console.warn("Ignoring malformed round result from WebSocket server.");
+          return;
+        }
+        onRoundOver(message);
       }
     });
 
@@ -80,6 +151,11 @@ export function connectPoseSocket(role, { onMonsterPose, onPlayerPose, onStatus 
     sendPlayerPose(pose) {
       if (role === "monster" || socket.readyState !== WebSocket.OPEN) return false;
       socket.send(JSON.stringify({ type: "player-pose", ...pose, role }));
+      return true;
+    },
+    sendShot() {
+      if (role !== "shooter" || socket.readyState !== WebSocket.OPEN) return false;
+      socket.send(JSON.stringify({ type: "fire" }));
       return true;
     },
     close() {

@@ -13,7 +13,9 @@ npm start
 
 Open <http://localhost:8080> in each browser. For other devices on the same network, use the host computer's LAN IP instead of `localhost`. In the hallway and receiver scenes, use **W A S D** to move and click-drag to look around.
 
-The monster page sends its position and look direction to the server, which relays it to all four receiver roles. Each receiver controls one astronaut in the space scene; that role sends its position, look direction, and movement state back over WebSocket. The same role-matched character moves in the hallway and appears in other receiver views. Both scenes share the same starting positions and role colors. The Recorder can hold the left mouse button to record; their viewfinder and camera lights show the recording state, and the monster slows when it looks at the recording phone in the hallway. New clients get the latest poses when they connect. If the server is unavailable, receiver pages show a local monster preview.
+The monster page sends its position and look direction to the server, which relays it to all four receiver roles. Each receiver controls one astronaut in the space scene; that role sends its position, look direction, and movement state back over WebSocket. The same role-matched character moves in the hallway and appears in other receiver views. Both scenes share the same starting positions and role colors. The Recorder can hold the left mouse button to record; their viewfinder and camera lights show the recording state, and the monster slows when it looks at the recording phone in the hallway.
+
+The Shooter aims by dragging and fires with **Space** or the on-screen button. The server enforces a five-second reload and chooses each laser/spitball type: red (60%, 10 HP), blue (25%, 25 HP), purple (10%, 50 HP), or green (5%, 37 HP). Only confirmed hits reduce the monster's shared 1000 HP; all receiver roles see the health bar, while the Monster POV does not. If health reaches zero, the monster is stopped; if it reaches the exit first, the monster wins. New clients get the latest poses and game state when they connect. If the server is unavailable, receiver pages show a local monster preview.
 
 Pose messages use these JSON shapes:
 
@@ -38,3 +40,5 @@ Pose messages use these JSON shapes:
   "recording": true
 }
 ```
+
+The Shooter sends `{ "type": "fire" }`. The server validates the shot against the latest poses, assigns its color and damage, applies the reload, and broadcasts a `shot-fired` event. Receiver clients also receive `game-state` updates; the Monster client receives only the round outcome, not the health value.

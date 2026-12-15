@@ -14,10 +14,22 @@ const viewfinder = document.querySelector("#recorder-viewfinder");
 const recordingIndicator = document.querySelector("#recording-indicator");
 const recordingState = document.querySelector("#recording-state");
 const isRecorder = selectedRoleKey === "recorder";
+const isShooter = selectedRoleKey === "shooter";
+const healthMeter = document.querySelector("#monster-health-meter");
+const healthValue = document.querySelector("#monster-health-value");
+const shooterHud = document.querySelector("#shooter-hud");
+const shooterCrosshair = document.querySelector("#shooter-crosshair");
+const shooterStatus = document.querySelector("#shooter-status");
+const fireButton = document.querySelector("#shooter-fire");
+const roundOutcome = document.querySelector("#round-outcome");
 viewfinder.hidden = !isRecorder;
+shooterHud.hidden = !isShooter;
+shooterCrosshair.hidden = !isShooter;
 document.querySelector(".scene-controls").textContent = isRecorder
   ? "W A S D to move · Drag to look · Hold left mouse to record"
-  : "W A S D to move · Click and drag to look";
+  : isShooter
+    ? "W A S D to move · Drag to aim · Space or FIRE LASER to shoot"
+    : "W A S D to move · Click and drag to look";
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x030611);
@@ -25,6 +37,7 @@ scene.fog = new THREE.FogExp2(0x030611, 0.0015);
 
 const camera = new THREE.PerspectiveCamera(74, 1, 0.1, 240);
 camera.rotation.order = "YXZ";
+scene.add(camera);
 
 const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
@@ -175,6 +188,41 @@ function createEarthTexture() {
   return texture;
 }
 
+function addLaserGun(parent, position) {
+  const gun = new THREE.Group();
+  gun.position.set(position.x, position.y, position.z);
+  parent.add(gun);
+
+  const bodyMaterial = new THREE.MeshStandardMaterial({ color: 0x242c38, roughness: 0.42, metalness: 0.72 });
+  const gripMaterial = new THREE.MeshStandardMaterial({ color: 0x111722, roughness: 0.68, metalness: 0.35 });
+  const emitterMaterial = new THREE.MeshStandardMaterial({
+    color: 0x3996ff,
+    emissive: 0x287eff,
+    emissiveIntensity: 1.8,
+    roughness: 0.28,
+    metalness: 0.5,
+  });
+
+  addBox(gun, 0.42, 0.14, 0.3, bodyMaterial, 0, 0, 0);
+  addBox(gun, 0.15, 0.22, 0.13, gripMaterial, 0.1, -0.15, 0.065);
+  addBox(gun, 0.12, 0.05, 0.11, bodyMaterial, 0.13, -0.22, 0.04);
+
+  const barrel = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.055, 0.075, 0.32, 12),
+    gripMaterial,
+  );
+  barrel.rotation.x = -Math.PI / 2;
+  barrel.position.set(0, 0.005, -0.29);
+  gun.add(barrel);
+
+  const emitter = new THREE.Mesh(new THREE.SphereGeometry(0.065, 12, 8), emitterMaterial);
+  emitter.position.set(0, 0.005, -0.47);
+  gun.add(emitter);
+
+  addBox(gun, 0.18, 0.07, 0.16, bodyMaterial, 0, 0.105, 0.035);
+  return gun;
+}
+
 function addProCamcorder(parent) {
   const camcorder = new THREE.Group();
   camcorder.position.set(0.3, 1.18, -0.37);
@@ -249,7 +297,7 @@ function addEarth() {
   earth.add(atmosphere);
 }
 
-function addAstronaut(x, z, suitColor, isSelected, hasCamcorder) {
+function addAstronaut(x, z, suitColor, isSelected, hasCamcorder, hasLaserGun) {
   const group = new THREE.Group();
   group.position.set(x, 0, z);
   scene.add(group);
@@ -333,6 +381,9 @@ function addAstronaut(x, z, suitColor, isSelected, hasCamcorder) {
   group.userData.limbs = limbs;
   if (hasCamcorder) {
     group.userData.recordingLight = addProCamcorder(group);
+  }
+  if (hasLaserGun) {
+    addLaserGun(group, { x: 0.34, y: 1.08, z: -0.38 });
   }
   return group;
 }
@@ -435,9 +486,103 @@ const team = [
 ];
 const astronauts = new Map(team.map(({ role, x, z, color }) => [
   role,
-  addAstronaut(x, z, color, role === selectedRoleKey, role === "recorder"),
+  addAstronaut(
+    x,
+    z,
+    color,
+    role === selectedRoleKey,
+    role === "recorder",
+    role === "shooter",
+  ),
 ]));
+if (isShooter) {
+  const firstPersonGun = addLaserGun(camera, { x: 0.42, y: -0.37, z: -0.74 });
+  firstPersonGun.scale.setScalar(0.62);
+}
 const monster = addMonster();
+
+const laserColors = {
+  red: 0xff3348,
+  blue: 0x39aaff,
+  green: 0x62f28a,
+  purple: 0xc36aff,
+};
+let gamePhase = "playing";
+let nextShotAt = 0;
+let shooterStatusUntil = 0;
+
+function showRoundOutcome(outcome) {
+  gamePhase = outcome;
+  roundOutcome.hidden = false;
+  roundOutcome.textContent = outcome === "monster-stopped"
+    ? "THE MONSTER WAS STOPPED"
+    : "THE MONSTER REACHED THE EXIT";
+  updateShooterControls();
+}
+
+function updateShooterControls() {
+  if (!isShooter) return;
+  const remaining = Math.max(0, Math.ceil((nextShotAt - Date.now()) / 1000));
+  fireButton.disabled = gamePhase !== "playing" || remaining > 0;
+  fireButton.textContent = remaining > 0 ? `RELOADING · ${remaining}s` : "FIRE LASER";
+  if (gamePhase !== "playing") {
+    shooterStatus.textContent = "ROUND OVER";
+  } else if (Date.now() >= shooterStatusUntil) {
+    shooterStatus.textContent = "SPACE TO FIRE";
+  }
+}
+
+function showLaserShot(shot) {
+  const start = new THREE.Vector3(shot.origin.x, shot.origin.y, shot.origin.z);
+  const end = new THREE.Vector3(shot.impact.x, shot.impact.y, shot.impact.z);
+  const beamDirection = end.clone().sub(start);
+  const beamLength = beamDirection.length();
+  if (beamLength <= 0) return;
+
+  const beamMaterial = new THREE.MeshBasicMaterial({
+    color: laserColors[shot.color],
+    transparent: true,
+    opacity: 0.94,
+  });
+  const beam = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.025, 0.025, beamLength, 8),
+    beamMaterial,
+  );
+  beam.position.copy(start).add(end).multiplyScalar(0.5);
+  beam.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), beamDirection.normalize());
+  scene.add(beam);
+
+  const impactMaterial = new THREE.MeshBasicMaterial({
+    color: laserColors[shot.color],
+    transparent: true,
+    opacity: 0.9,
+  });
+  const impactFlash = new THREE.Mesh(new THREE.SphereGeometry(0.14, 10, 8), impactMaterial);
+  impactFlash.position.copy(end);
+  impactFlash.visible = shot.hit;
+  scene.add(impactFlash);
+
+  window.setTimeout(() => {
+    scene.remove(beam, impactFlash);
+    beam.geometry.dispose();
+    beamMaterial.dispose();
+    impactFlash.geometry.dispose();
+    impactMaterial.dispose();
+  }, 180);
+}
+
+function fireLaser() {
+  if (!isShooter || gamePhase !== "playing" || Date.now() < nextShotAt) return;
+  if (!poseConnection.sendShot()) {
+    shooterStatus.textContent = "WAITING FOR WEBSOCKET";
+    shooterStatusUntil = Date.now() + 1500;
+    return;
+  }
+
+  nextShotAt = Date.now() + 5000;
+  shooterStatusUntil = 0;
+  updateShooterControls();
+}
 
 const selectedAstronaut = team.find(({ role }) => role === selectedRoleKey) ?? team[0];
 const player = {
@@ -450,6 +595,14 @@ camera.position.set(player.x, 1.68, player.z);
 camera.rotation.set(player.pitch, player.yaw, 0);
 let hasRemoteMonsterPose = false;
 const poseConnection = connectPoseSocket(selectedRoleKey, {
+  onGameState(state) {
+    healthMeter.max = state.maxHealth;
+    healthMeter.value = state.health;
+    healthValue.textContent = `${state.health.toLocaleString()} / ${state.maxHealth.toLocaleString()} HP`;
+    gamePhase = state.phase;
+    if (gamePhase !== "playing") showRoundOutcome(gamePhase);
+    updateShooterControls();
+  },
   onMonsterPose(pose) {
     hasRemoteMonsterPose = true;
     monster.position.set(pose.position.x, 0, pose.position.z);
@@ -469,6 +622,33 @@ const poseConnection = connectPoseSocket(selectedRoleKey, {
       astronaut.userData.recordingLight.emissiveIntensity = pose.recording ? 3 : 0;
       astronaut.userData.recordingLight.color.set(pose.recording ? 0xff263c : 0x19080b);
     }
+  },
+  onShotFired(shot) {
+    showLaserShot(shot);
+    nextShotAt = Date.now() + shot.reloadTimeMs;
+    if (isShooter) {
+      shooterStatus.textContent = shot.hit
+        ? `HIT · -${shot.damage} HP`
+        : "SHOT MISSED";
+      shooterStatusUntil = Date.now() + 1800;
+      updateShooterControls();
+    }
+  },
+  onShotRejected(rejection) {
+    if (rejection.reason === "reloading") {
+      nextShotAt = Date.now() + rejection.retryAfterMs;
+      shooterStatus.textContent = "RELOADING";
+    } else if (rejection.reason === "not-ready") {
+      nextShotAt = 0;
+      shooterStatus.textContent = "WAITING FOR PLAYER SYNC";
+    } else {
+      shooterStatus.textContent = "ROUND OVER";
+    }
+    shooterStatusUntil = Date.now() + 1500;
+    updateShooterControls();
+  },
+  onRoundOver(result) {
+    showRoundOutcome(result.outcome);
   },
   onStatus(status) {
     const messages = {
@@ -507,6 +687,8 @@ function updateLook(deltaX, deltaY) {
   camera.rotation.set(player.pitch, player.yaw, 0);
 }
 
+fireButton.addEventListener("click", fireLaser);
+
 renderer.domElement.addEventListener("pointerdown", (event) => {
   if (event.button === 0) setRecording(true);
   dragging = true;
@@ -534,6 +716,12 @@ document.addEventListener("pointermove", (event) => {
 });
 
 document.addEventListener("keydown", (event) => {
+  if (event.code === "Space" && isShooter) {
+    event.preventDefault();
+    if (!event.repeat) fireLaser();
+    return;
+  }
+
   const key = event.key.toLowerCase();
   if (["w", "a", "s", "d", "arrowup", "arrowdown", "arrowleft", "arrowright"].includes(key)) {
     event.preventDefault();
@@ -550,6 +738,7 @@ new ResizeObserver(resize).observe(mount);
 resize();
 
 const clock = new THREE.Clock();
+let lastShooterHudUpdate = 0;
 function animate() {
   const delta = Math.min(clock.getDelta(), 0.05);
   const forward = Number(keys.has("w") || keys.has("arrowup")) - Number(keys.has("s") || keys.has("arrowdown"));
@@ -562,6 +751,10 @@ function animate() {
   camera.position.set(player.x, 1.68, player.z);
 
   const time = clock.elapsedTime;
+  if (time - lastShooterHudUpdate >= 0.1) {
+    updateShooterControls();
+    lastShooterHudUpdate = time;
+  }
   if (!hasRemoteMonsterPose) {
     monster.position.z = 6 + Math.min(time * 0.12, 3);
     monster.userData.isMoving = true;

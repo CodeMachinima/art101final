@@ -17,6 +17,13 @@
           Connecting to WebSocket…
         </span>
       </div>
+      <section class="monster-health" aria-label="Monster health">
+        <div class="monster-health-label">
+          <span>MONSTER</span>
+          <output id="monster-health-value">1000 / 1000 HP</output>
+        </div>
+        <progress id="monster-health-meter" max="1000" value="1000" aria-label="Monster health"></progress>
+      </section>
       <div class="recorder-viewfinder" id="recorder-viewfinder" hidden aria-label="Recorder viewfinder">
         <div class="viewfinder-frame" aria-hidden="true">
           <span class="viewfinder-corner top-left"></span>
@@ -32,6 +39,12 @@
         <span class="viewfinder-focus" aria-hidden="true"></span>
         <span class="viewfinder-bottom-label">HOLD LEFT MOUSE TO RECORD</span>
       </div>
+      <div class="shooter-hud" id="shooter-hud" hidden>
+        <span class="shooter-status" id="shooter-status">SPACE TO FIRE</span>
+        <button class="shooter-fire" id="shooter-fire" type="button">FIRE LASER</button>
+      </div>
+      <span class="shooter-crosshair" id="shooter-crosshair" hidden aria-hidden="true"></span>
+      <div class="round-outcome" id="round-outcome" hidden role="status" aria-live="assertive"></div>
       <p class="scene-controls">W A S D to move · Click and drag to look</p>
     </main>
     <script type="module" src="./receiver.js"></script>
