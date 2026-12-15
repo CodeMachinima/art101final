@@ -1,0 +1,219 @@
+* { box-sizing: border-box; }
+
+html {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  overflow-x: hidden;
+}
+
+body {
+  width: 100%;
+  min-height: 100%;
+  margin: 0;
+  overflow-x: hidden;
+}
+
+.title-page {
+  min-height: 100vh;
+  background: #000;
+  color: #f2f2f2;
+  font-family: Arial, Helvetica, sans-serif;
+}
+
+.title-screen {
+  display: grid;
+  width: 100%;
+  min-height: 100vh;
+  place-items: center;
+  padding: 48px;
+}
+
+.role-grid {
+  display: grid;
+  width: min(100%, 1320px);
+  grid-template-columns: repeat(4, minmax(0, 1fr)) 1px minmax(0, 1fr);
+  align-items: center;
+  gap: 24px;
+}
+
+.role-tile {
+  display: flex;
+  aspect-ratio: 1;
+  min-width: 0;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 24px;
+  border: 1px solid #444;
+  background: #080808;
+  color: #f2f2f2;
+  font: 500 clamp(13px, 1.25vw, 18px) Arial, Helvetica, sans-serif;
+  text-align: center;
+  text-decoration: none;
+  transition: background-color 160ms ease, border-color 160ms ease;
+}
+
+button.role-tile {
+  padding: 20px;
+  cursor: default;
+}
+
+a.role-tile {
+  padding: 20px;
+  cursor: pointer;
+}
+
+a.role-tile:hover, a.role-tile:focus-visible {
+  border-color: #aaa;
+  background: #151515;
+}
+
+.role-tile:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 5px;
+}
+
+.role-icon {
+  width: clamp(44px, 5vw, 72px);
+  height: clamp(44px, 5vw, 72px);
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 2.2;
+}
+
+.role-divider {
+  width: 1px;
+  height: 72%;
+  justify-self: center;
+  background: #777;
+}
+
+.hallway-page {
+  height: 100%;
+  overflow: hidden;
+  background: #bcbcbc;
+}
+
+.receiver-page {
+  height: 100%;
+  overflow: hidden;
+  background: #030611;
+  color: #e8f1ff;
+  font-family: Arial, Helvetica, sans-serif;
+}
+
+#scene {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  cursor: grab;
+}
+
+#scene:active { cursor: grabbing; }
+
+.scene-back,
+.scene-status,
+.scene-controls {
+  position: absolute;
+  z-index: 1;
+}
+
+.scene-back {
+  top: 24px;
+  left: 28px;
+  color: #d3e6f4;
+  font-size: 14px;
+  text-decoration: none;
+}
+
+.scene-back:hover,
+.scene-back:focus-visible {
+  color: #fff;
+  text-decoration: underline;
+}
+
+.scene-status {
+  top: 22px;
+  right: 28px;
+  display: grid;
+  gap: 6px;
+  text-align: right;
+  text-shadow: 0 1px 8px #000;
+}
+
+.scene-role {
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.scene-caption {
+  color: #ff9a79;
+  font-size: 12px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.scene-connection,
+.connection-status {
+  color: #c5d3e3;
+  font-size: 12px;
+  text-shadow: 0 1px 8px #000;
+}
+
+.connection-status {
+  position: absolute;
+  z-index: 1;
+  top: 22px;
+  right: 28px;
+  margin: 0;
+  pointer-events: none;
+}
+
+.scene-controls {
+  right: 28px;
+  bottom: 18px;
+  margin: 0;
+  color: #c5d3e3;
+  font-size: 12px;
+  text-shadow: 0 1px 8px #000;
+  pointer-events: none;
+}
+
+canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+@media (max-width: 900px) {
+  .title-screen { padding: 28px; }
+
+  .role-grid {
+    max-width: 620px;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+  }
+
+  .role-divider {
+    width: 72%;
+    height: 1px;
+    grid-column: 1 / -1;
+  }
+
+  .role-tile { gap: 16px; }
+}
+
+@media (max-width: 420px) {
+  .title-screen { padding: 20px; }
+  .role-grid { gap: 12px; }
+  .role-tile, button.role-tile, a.role-tile { padding: 12px; }
+  .scene-back { top: 16px; left: 16px; }
+  .scene-status { top: 16px; right: 16px; }
+  .connection-status { top: 16px; right: 16px; }
+  .scene-controls { right: 16px; bottom: 14px; }
+}

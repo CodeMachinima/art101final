@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="description" content="Choose a role." />
+    <title>Select a Role</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body class="title-page">
+    <main class="title-screen" aria-label="Choose a role">
+      <nav class="role-grid" aria-label="Roles">
+        <a class="role-tile role-tile-link" href="./receiver.html?role=recorder">
+          <svg class="role-icon" viewBox="0 0 64 64" aria-hidden="true">
+            <path d="M9 20h12l5-7h14l5 7h10a4 4 0 0 1 4 4v26a4 4 0 0 1-4 4H9a4 4 0 0 1-4-4V24a4 4 0 0 1 4-4Z" />
+            <circle cx="32" cy="36" r="11" />
+            <circle cx="32" cy="36" r="5" />
+          </svg>
+          <span>The Recorder</span>
+        </a>
+
+        <a class="role-tile role-tile-link" href="./receiver.html?role=uncontrollable">
+          <svg class="role-icon" viewBox="0 0 64 64" aria-hidden="true">
+            <path d="M11 32h27" />
+            <path d="m38 24 15 8-15 8z" />
+            <path d="M10 24v16" />
+            <path d="m45 17 4-5M52 24l7-2M52 40l7 2" />
+          </svg>
+          <span>The Uncontrollable</span>
+        </a>
+
+        <a class="role-tile role-tile-link" href="./receiver.html?role=shooter">
+          <svg class="role-icon" viewBox="0 0 64 64" aria-hidden="true">
+            <path d="m12 35 13-4 8-12h11l7 8h7v16H44l-9-5-9 10H16l3-12-7-1Z" />
+            <path d="M32 22v8M40 23l4 5M21 33h-8" />
+            <path d="m56 23 3-4M58 32h5M56 41l3 4" />
+          </svg>
+          <span>The Shooter</span>
+        </a>
+
+        <a class="role-tile role-tile-link" href="./receiver.html?role=talker">
+          <svg class="role-icon" viewBox="0 0 64 64" aria-hidden="true">
+            <path d="M10 13h44v31H31L18 55v-11h-8z" />
+            <circle cx="22" cy="29" r="2" />
+            <circle cx="32" cy="29" r="2" />
+            <circle cx="42" cy="29" r="2" />
+          </svg>
+          <span>The Talker</span>
+        </a>
+
+        <span class="role-divider" aria-hidden="true"></span>
+
+        <a class="role-tile role-tile-link" href="./hallway.html">
+          <svg class="role-icon monster-icon" viewBox="0 0 64 64" aria-hidden="true">
+            <path d="m13 25 3-11 12 7a21 21 0 0 1 9 0l12-7 2 13a20 20 0 0 1 3 10c0 12-9 21-22 21S11 49 11 37a20 20 0 0 1 2-12Z" />
+            <path d="m20 12 8 9M51 12l-8 9" />
+            <path d="M21 34h7M36 34h7M25 47q7 6 14 0" />
+            <path d="M29 47v5M36 47v5" />
+          </svg>
+          <span>The Monster</span>
+        </a>
+      </nav>
+    </main>
+  </body>
+</html>

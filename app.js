@@ -1,0 +1,318 @@
+import * as THREE from "https://esm.sh/three@0.170.0";
+import { connectPoseSocket } from "./network.js";
+import { playerRoles } from "./players.js";
+
+const mount = document.querySelector("#scene");
+const connectionStatus = document.querySelector("#connection-status");
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0xbcbcbc);
+scene.fog = new THREE.FogExp2(0xd0d0d0, 0.004);
+
+const camera = new THREE.PerspectiveCamera(74, 1, 0.1, 180);
+camera.position.set(0, 1.68, 6);
+camera.rotation.order = "YXZ";
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.3;
+mount.prepend(renderer.domElement);
+
+const materials = {
+  floor: new THREE.MeshStandardMaterial({ color: 0xb8b8b8, roughness: 0.88 }),
+  wall: new THREE.MeshStandardMaterial({ color: 0xd0d0d0, roughness: 0.92 }),
+  ceiling: new THREE.MeshStandardMaterial({ color: 0xa8a8a8, roughness: 0.95 }),
+  trim: new THREE.MeshStandardMaterial({ color: 0xe0e0e0, roughness: 0.65, metalness: 0.08 }),
+  locker: new THREE.MeshStandardMaterial({ color: 0x929292, roughness: 0.68, metalness: 0.18 }),
+  lockerFace: new THREE.MeshStandardMaterial({ color: 0xb5b5b5, roughness: 0.62, metalness: 0.12 }),
+  lockerDark: new THREE.MeshStandardMaterial({ color: 0x696969, roughness: 0.58, metalness: 0.1 }),
+  door: new THREE.MeshStandardMaterial({ color: 0x9b9b9b, roughness: 0.8 }),
+  doorInset: new THREE.MeshStandardMaterial({ color: 0xbcbcbc, roughness: 0.75 }),
+  entranceDoor: new THREE.MeshStandardMaterial({ color: 0x3c3c3c, roughness: 0.82 }),
+  entranceGlass: new THREE.MeshStandardMaterial({ color: 0xb0b0b0, emissive: 0x222222, roughness: 0.35 }),
+  light: new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xffffff, emissiveIntensity: 1.1 }),
+  exit: new THREE.MeshBasicMaterial({ color: 0xffffff }),
+  dark: new THREE.MeshStandardMaterial({ color: 0x777777, roughness: 0.8 }),
+};
+
+const hemiLight = new THREE.HemisphereLight(0xffffff, 0x707070, 2.1);
+scene.add(hemiLight);
+
+const entranceLight = new THREE.PointLight(0xffffff, 70, 32, 1.5);
+entranceLight.position.set(0, 4, 9);
+scene.add(entranceLight);
+
+const exitLight = new THREE.PointLight(0xffffff, 180, 52, 1.35);
+exitLight.position.set(0, 3.2, -126);
+scene.add(exitLight);
+
+function addBox(width, height, depth, material, x, y, z, castShadow = false) {
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(width, height, depth), material);
+  mesh.position.set(x, y, z);
+  mesh.castShadow = castShadow;
+  mesh.receiveShadow = true;
+  scene.add(mesh);
+  return mesh;
+}
+
+function addHallway() {
+  addBox(12, 0.25, 154, materials.floor, 0, -0.14, -58, false);
+  addBox(12, 0.3, 154, materials.ceiling, 0, 5.55, -58);
+  addBox(0.35, 5.7, 154, materials.wall, -5.95, 2.7, -58);
+  addBox(0.35, 5.7, 154, materials.wall, 5.95, 2.7, -58);
+  addBox(12, 5.7, 0.4, materials.wall, 0, 2.7, -133);
+  addBox(12, 5.7, 0.4, materials.wall, 0, 2.7, 17);
+
+  for (let z = 10; z > -128; z -= 24) {
+    addBox(1.7, 0.08, 0.65, materials.dark, 0, 5.34, z);
+    addBox(1.48, 0.035, 0.46, materials.light, 0, 5.27, z);
+    const ceilingGlow = new THREE.PointLight(0xffffff, 4, 9, 2);
+    ceilingGlow.position.set(0, 4.9, z);
+    scene.add(ceilingGlow);
+  }
+}
+
+function addLockerBank(side, z) {
+  const centerX = side * 5.63;
+  addBox(0.7, 2.55, 4.05, materials.locker, centerX, 1.42, z);
+
+  for (let i = 0; i < 3; i += 1) {
+    const lockerZ = z - 1.25 + i * 1.25;
+    addBox(0.055, 2.37, 1.18, materials.lockerFace, side * 5.255, 1.43, lockerZ);
+    addBox(0.03, 0.18, 0.035, materials.lockerDark, side * 5.21, 1.43, lockerZ + 0.38);
+  }
+}
+
+function addClassroomDoor(side, z) {
+  const frameX = side * 5.57;
+  addBox(0.32, 3.5, 2.05, materials.trim, frameX, 1.77, z);
+  addBox(0.2, 3.27, 1.78, materials.door, side * 5.38, 1.65, z);
+  const faceX = side * 5.268;
+  addBox(0.035, 2.45, 1.38, materials.doorInset, faceX, 1.75, z);
+  addBox(0.04, 0.12, 0.04, materials.lockerDark, faceX - side * 0.045, 1.04, z - side * 0.58);
+}
+
+function addHallDetails() {
+  let index = 0;
+  for (let z = -6; z > -127; z -= 4.05) {
+    if (index % 4 === 3) {
+      const side = Math.floor(index / 4) % 2 === 0 ? -1 : 1;
+      addClassroomDoor(side, z);
+      addLockerBank(-side, z);
+    } else {
+      addLockerBank(-1, z);
+      addLockerBank(1, z);
+    }
+    index += 1;
+  }
+}
+
+function addEntranceDoors(z) {
+  addBox(5.7, 4.45, 0.3, materials.trim, 0, 2.18, z);
+  addBox(5.3, 4.1, 0.08, materials.dark, 0, 2.03, z - 0.18);
+
+  const doorZ = z - 0.24;
+  for (const side of [-1, 1]) {
+    addBox(2.58, 4.02, 0.12, materials.entranceDoor, side * 1.3, 2.01, doorZ);
+    addBox(0.18, 1.35, 0.035, materials.entranceGlass, side * 0.68, 2.86, z - 0.315);
+  }
+
+  addBox(0.035, 3.94, 0.045, materials.trim, 0, 2, z - 0.32);
+  addBox(1.75, 0.08, 0.07, materials.trim, 1.35, 1.58, z - 0.34);
+  addBox(0.06, 0.24, 0.06, materials.trim, 0.6, 1.58, z - 0.34);
+  addBox(0.06, 0.24, 0.06, materials.trim, 2.1, 1.58, z - 0.34);
+
+  for (const side of [-1, 1]) {
+    for (const y of [0.55, 3.45]) {
+      addBox(0.06, 0.22, 0.06, materials.trim, side * 2.52, y, z - 0.32);
+    }
+  }
+}
+
+function addExitLight() {
+  addBox(5.5, 4.45, 0.3, materials.trim, 0, 2.34, -132.5);
+  addBox(4.95, 3.95, 0.24, materials.dark, 0, 2.32, -132.25);
+  addBox(4.58, 3.65, 0.12, materials.exit, 0, 2.33, -132.15);
+  addBox(5.4, 0.16, 0.7, materials.light, 0, 4.75, -131.8);
+}
+
+function addPlaceholderPerson(x, z, color) {
+  const group = new THREE.Group();
+  group.position.set(x, 0, z);
+  scene.add(group);
+  const limbs = { arms: [], legs: [] };
+
+  const uniform = new THREE.MeshStandardMaterial({ color, roughness: 0.8 });
+  const pants = new THREE.MeshStandardMaterial({ color: 0x292f35, roughness: 0.9 });
+  const skin = new THREE.MeshStandardMaterial({ color: 0xb98768, roughness: 0.88 });
+  const hair = new THREE.MeshStandardMaterial({ color: 0x312820, roughness: 1 });
+  const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.29, 0.62, 4, 8), uniform);
+  body.position.y = 1.23;
+  body.castShadow = true;
+  group.add(body);
+
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.2, 12, 10), skin);
+  head.position.y = 1.99;
+  head.castShadow = true;
+  group.add(head);
+
+  const hairCap = new THREE.Mesh(new THREE.SphereGeometry(0.205, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.48), hair);
+  hairCap.position.y = 2.04;
+  group.add(hairCap);
+
+  for (const side of [-1, 1]) {
+    const arm = new THREE.Mesh(new THREE.CapsuleGeometry(0.09, 0.46, 3, 6), uniform);
+    arm.position.set(side * 0.38, 1.2, 0);
+    arm.rotation.z = side * -0.08;
+    arm.castShadow = true;
+    group.add(arm);
+    limbs.arms.push(arm);
+
+    const leg = new THREE.Mesh(new THREE.CapsuleGeometry(0.12, 0.56, 3, 6), pants);
+    leg.position.set(side * 0.15, 0.42, 0);
+    leg.castShadow = true;
+    group.add(leg);
+    limbs.legs.push(leg);
+  }
+
+  group.userData.limbs = limbs;
+  return group;
+}
+
+function addPlaceholders() {
+  return new Map(Object.entries(playerRoles).map(([role, { x, z, color }]) => [
+    role,
+    addPlaceholderPerson(x, z, color),
+  ]));
+}
+
+function animateWalking(group, delta) {
+  const limbs = group.userData.limbs;
+  const phase = (group.userData.walkPhase ?? 0) + delta * 8;
+  const stride = group.userData.isMoving ? 0.3 : 0;
+  group.userData.walkPhase = phase;
+
+  limbs.legs.forEach((leg, index) => {
+    leg.rotation.x = Math.sin(phase + index * Math.PI) * stride;
+  });
+  limbs.arms.forEach((arm, index) => {
+    arm.rotation.x = Math.sin(phase + index * Math.PI + Math.PI) * stride * 0.6;
+  });
+}
+
+addHallway();
+addHallDetails();
+addEntranceDoors(16.55);
+addExitLight();
+const players = addPlaceholders();
+
+const player = { x: 0, z: 6, yaw: 0, pitch: 0 };
+const keys = new Set();
+const movementSpeed = 0.82;
+const exitZ = -132;
+const poseConnection = connectPoseSocket("monster", {
+  onMonsterPose: () => {},
+  onPlayerPose(pose) {
+    const playerCharacter = players.get(pose.role);
+    if (!playerCharacter) return;
+    playerCharacter.position.set(pose.position.x, 0, pose.position.z);
+    playerCharacter.rotation.y = pose.yaw;
+    playerCharacter.userData.isMoving = pose.moving;
+  },
+  onStatus(status) {
+    const messages = {
+      connecting: "Connecting to WebSocket…",
+      connected: "WebSocket connected",
+      error: "WebSocket error",
+      offline: "WebSocket offline · reconnecting",
+    };
+    connectionStatus.textContent = messages[status] ?? status;
+  },
+});
+let dragging = false;
+let previousPointer = null;
+
+function resize() {
+  const { width, height } = mount.getBoundingClientRect();
+  camera.aspect = width / height;
+  camera.updateProjectionMatrix();
+  renderer.setSize(width, height, false);
+}
+
+function updateLook(deltaX, deltaY) {
+  player.yaw -= deltaX * 0.0022;
+  player.pitch = THREE.MathUtils.clamp(player.pitch - deltaY * 0.0018, -1.08, 1.08);
+  camera.rotation.set(player.pitch, player.yaw, 0);
+}
+
+renderer.domElement.addEventListener("pointerdown", (event) => {
+  dragging = true;
+  previousPointer = { x: event.clientX, y: event.clientY };
+  renderer.domElement.setPointerCapture(event.pointerId);
+});
+
+document.addEventListener("pointerup", () => {
+  dragging = false;
+  previousPointer = null;
+});
+
+document.addEventListener("pointermove", (event) => {
+  if (dragging && previousPointer) {
+    updateLook(event.clientX - previousPointer.x, event.clientY - previousPointer.y);
+    previousPointer = { x: event.clientX, y: event.clientY };
+  }
+});
+
+document.addEventListener("keydown", (event) => {
+  const key = event.key.toLowerCase();
+  if (["w", "a", "s", "d", "arrowup", "arrowdown", "arrowleft", "arrowright"].includes(key)) {
+    event.preventDefault();
+    keys.add(key);
+  }
+});
+
+document.addEventListener("keyup", (event) => {
+  keys.delete(event.key.toLowerCase());
+});
+
+window.addEventListener("blur", () => keys.clear());
+new ResizeObserver(resize).observe(mount);
+resize();
+
+const clock = new THREE.Clock();
+function animate() {
+  const delta = Math.min(clock.getDelta(), 0.05);
+  const time = clock.elapsedTime;
+  let forward = Number(keys.has("w") || keys.has("arrowup")) - Number(keys.has("s") || keys.has("arrowdown"));
+  let strafe = Number(keys.has("d") || keys.has("arrowright")) - Number(keys.has("a") || keys.has("arrowleft"));
+  const length = Math.hypot(forward, strafe) || 1;
+  forward /= length;
+  strafe /= length;
+
+  const step = movementSpeed * delta;
+  player.x += (Math.cos(player.yaw) * strafe - Math.sin(player.yaw) * forward) * step;
+  player.z += (-Math.sin(player.yaw) * strafe - Math.cos(player.yaw) * forward) * step;
+  player.x = THREE.MathUtils.clamp(player.x, -4.85, 4.85);
+  player.z = THREE.MathUtils.clamp(player.z, exitZ + 1.5, 13.2);
+  camera.position.set(player.x, 1.68, player.z);
+
+  players.forEach((playerCharacter) => animateWalking(playerCharacter, delta));
+
+  if (time - lastPoseSentAt >= 0.05) {
+    poseConnection.sendMonsterPose({
+      position: { x: player.x, z: player.z },
+      yaw: player.yaw,
+      pitch: player.pitch,
+    });
+    lastPoseSentAt = time;
+  }
+
+  renderer.render(scene, camera);
+  requestAnimationFrame(animate);
+}
+
+let lastPoseSentAt = 0;
+animate();
