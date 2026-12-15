@@ -139,7 +139,7 @@ function addExitLight() {
   addBox(5.4, 0.16, 0.7, materials.light, 0, 4.75, -131.8);
 }
 
-function addPlaceholderPerson(x, z, color) {
+function addPlaceholderPerson(x, z, color, isRecorder) {
   const group = new THREE.Group();
   group.position.set(x, 0, z);
   scene.add(group);
@@ -178,6 +178,44 @@ function addPlaceholderPerson(x, z, color) {
     limbs.legs.push(leg);
   }
 
+  if (isRecorder) {
+    const phone = new THREE.Group();
+    phone.position.set(0.34, 1.17, -0.2);
+    group.add(phone);
+
+    const phoneCase = new THREE.MeshStandardMaterial({ color: 0x171b22, roughness: 0.42, metalness: 0.38 });
+    const cameraModule = new THREE.MeshStandardMaterial({ color: 0x080b10, roughness: 0.35, metalness: 0.25 });
+    const lens = new THREE.MeshStandardMaterial({ color: 0x101a2a, roughness: 0.15, metalness: 0.72 });
+    const recordingLight = new THREE.MeshStandardMaterial({
+      color: 0x252525,
+      emissive: 0xffffff,
+      emissiveIntensity: 0,
+    });
+
+    const phoneBody = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.32, 0.035), phoneCase);
+    phoneBody.position.z = -0.02;
+    phoneBody.castShadow = true;
+    phone.add(phoneBody);
+
+    const cameraBump = new THREE.Mesh(new THREE.BoxGeometry(0.115, 0.105, 0.016), cameraModule);
+    cameraBump.position.set(-0.02, 0.09, -0.046);
+    phone.add(cameraBump);
+
+    for (const [x, y] of [[-0.05, 0.115], [-0.005, 0.115], [-0.05, 0.07]]) {
+      const lensDot = new THREE.Mesh(new THREE.SphereGeometry(0.014, 8, 6), lens);
+      lensDot.position.set(x, y, -0.058);
+      phone.add(lensDot);
+    }
+
+    const phoneLight = new THREE.Mesh(new THREE.SphereGeometry(0.012, 8, 6), recordingLight);
+    phoneLight.position.set(0.012, 0.07, -0.058);
+    phone.add(phoneLight);
+
+    group.userData.phoneCamera = phone;
+    group.userData.recordingLight = recordingLight;
+    group.userData.recordingTarget = new THREE.Vector3(0.34, 1.28, -0.27);
+  }
+
   group.userData.limbs = limbs;
   return group;
 }
@@ -185,7 +223,7 @@ function addPlaceholderPerson(x, z, color) {
 function addPlaceholders() {
   return new Map(Object.entries(playerRoles).map(([role, { x, z, color }]) => [
     role,
-    addPlaceholderPerson(x, z, color),
+    addPlaceholderPerson(x, z, color, role === "recorder"),
   ]));
 }
 
@@ -212,6 +250,7 @@ const players = addPlaceholders();
 const player = { x: 0, z: 6, yaw: 0, pitch: 0 };
 const keys = new Set();
 const movementSpeed = 0.82;
+let currentMovementSpeed = movementSpeed;
 const exitZ = -132;
 const poseConnection = connectPoseSocket("monster", {
   onMonsterPose: () => {},
@@ -221,6 +260,11 @@ const poseConnection = connectPoseSocket("monster", {
     playerCharacter.position.set(pose.position.x, 0, pose.position.z);
     playerCharacter.rotation.y = pose.yaw;
     playerCharacter.userData.isMoving = pose.moving;
+    playerCharacter.userData.isRecording = pose.recording;
+    if (playerCharacter.userData.recordingLight) {
+      playerCharacter.userData.recordingLight.emissiveIntensity = pose.recording ? 3 : 0;
+      playerCharacter.userData.recordingLight.color.set(pose.recording ? 0xffffff : 0x252525);
+    }
   },
   onStatus(status) {
     const messages = {
@@ -246,6 +290,22 @@ function updateLook(deltaX, deltaY) {
   player.yaw -= deltaX * 0.0022;
   player.pitch = THREE.MathUtils.clamp(player.pitch - deltaY * 0.0018, -1.08, 1.08);
   camera.rotation.set(player.pitch, player.yaw, 0);
+}
+
+const recorderCameraTarget = new THREE.Vector3();
+const monsterLookDirection = new THREE.Vector3();
+function isLookingAtRecordingPhone() {
+  const recorder = players.get("recorder");
+  if (!recorder?.userData.isRecording || !recorder.userData.recordingTarget) return false;
+
+  recorder.updateMatrixWorld(true);
+  recorderCameraTarget.copy(recorder.userData.recordingTarget);
+  recorder.localToWorld(recorderCameraTarget);
+  recorderCameraTarget.sub(camera.position);
+
+  if (recorderCameraTarget.lengthSq() > 26 * 26) return false;
+  camera.getWorldDirection(monsterLookDirection);
+  return recorderCameraTarget.normalize().dot(monsterLookDirection) >= Math.cos(THREE.MathUtils.degToRad(18));
 }
 
 renderer.domElement.addEventListener("pointerdown", (event) => {
@@ -292,7 +352,9 @@ function animate() {
   forward /= length;
   strafe /= length;
 
-  const step = movementSpeed * delta;
+  const targetSpeed = movementSpeed * (isLookingAtRecordingPhone() ? 0.65 : 1);
+  currentMovementSpeed = THREE.MathUtils.damp(currentMovementSpeed, targetSpeed, 5, delta);
+  const step = currentMovementSpeed * delta;
   player.x += (Math.cos(player.yaw) * strafe - Math.sin(player.yaw) * forward) * step;
   player.z += (-Math.sin(player.yaw) * strafe - Math.cos(player.yaw) * forward) * step;
   player.x = THREE.MathUtils.clamp(player.x, -4.85, 4.85);

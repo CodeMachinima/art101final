@@ -82,6 +82,7 @@ test("relays monster and receiver poses, including the latest poses for new clie
     yaw: 0.2,
     pitch: -0.1,
     moving: true,
+    recording: true,
   };
   recorder.socket.send(JSON.stringify(playerPose));
   assert.deepEqual(await monster.nextMessage(), playerPose);
@@ -89,6 +90,11 @@ test("relays monster and receiver poses, including the latest poses for new clie
   const talker = await connectRole(socketUrl, "talker");
   assert.deepEqual(await talker.nextMessage(), movedMonsterPose);
   assert.deepEqual(await talker.nextMessage(), playerPose);
+
+  const stoppedRecordingPose = { ...playerPose, recording: false };
+  recorder.socket.send(JSON.stringify(stoppedRecordingPose));
+  assert.deepEqual(await monster.nextMessage(), stoppedRecordingPose);
+  assert.deepEqual(await talker.nextMessage(), stoppedRecordingPose);
 });
 
 test("rejects receiver clients publishing monster poses", async (t) => {
@@ -115,6 +121,24 @@ test("rejects monster poses without movement state", async (t) => {
     position: { x: 0, z: 6 },
     yaw: 0,
     pitch: 0,
+  }));
+
+  const [code] = await closed;
+  assert.equal(code, 1008);
+});
+
+test("rejects recording state from roles other than the recorder", async (t) => {
+  const { socketUrl } = await startProjectServer(t);
+  const talker = await connectRole(socketUrl, "talker");
+  const closed = once(talker.socket, "close");
+  talker.socket.send(JSON.stringify({
+    type: "player-pose",
+    role: "talker",
+    position: { x: -3.35, z: 10.1 },
+    yaw: 0,
+    pitch: 0,
+    moving: false,
+    recording: true,
   }));
 
   const [code] = await closed;

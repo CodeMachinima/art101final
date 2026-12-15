@@ -8,7 +8,8 @@ function isPose(pose) {
 function isPlayerPose(pose) {
   return typeof pose?.role === "string"
     && isPose(pose)
-    && typeof pose.moving === "boolean";
+    && typeof pose.moving === "boolean"
+    && typeof pose.recording === "boolean";
 }
 
 function isMonsterPose(pose) {

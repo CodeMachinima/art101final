@@ -10,6 +10,14 @@ const selectedRoleKey = playerRoles[roleKey] ? roleKey : "recorder";
 const selectedRole = playerRoles[selectedRoleKey];
 document.querySelector(".scene-role").textContent = selectedRole.name;
 document.title = `${selectedRole.name} - Space Encounter`;
+const viewfinder = document.querySelector("#recorder-viewfinder");
+const recordingIndicator = document.querySelector("#recording-indicator");
+const recordingState = document.querySelector("#recording-state");
+const isRecorder = selectedRoleKey === "recorder";
+viewfinder.hidden = !isRecorder;
+document.querySelector(".scene-controls").textContent = isRecorder
+  ? "W A S D to move · Drag to look · Hold left mouse to record"
+  : "W A S D to move · Click and drag to look";
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x030611);
@@ -167,6 +175,50 @@ function createEarthTexture() {
   return texture;
 }
 
+function addProCamcorder(parent) {
+  const camcorder = new THREE.Group();
+  camcorder.position.set(0.3, 1.18, -0.37);
+  parent.add(camcorder);
+
+  const bodyMaterial = new THREE.MeshStandardMaterial({ color: 0x242931, roughness: 0.48, metalness: 0.46 });
+  const trimMaterial = new THREE.MeshStandardMaterial({ color: 0x101419, roughness: 0.36, metalness: 0.6 });
+  const glassMaterial = new THREE.MeshStandardMaterial({
+    color: 0x162c45,
+    roughness: 0.14,
+    metalness: 0.8,
+    emissive: 0x07121e,
+  });
+  const indicatorMaterial = new THREE.MeshStandardMaterial({
+    color: 0x19080b,
+    emissive: 0xff101f,
+    emissiveIntensity: 0,
+  });
+
+  const body = addBox(camcorder, 0.48, 0.25, 0.3, bodyMaterial, 0, 0, 0);
+  body.castShadow = true;
+  const lensBarrel = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.115, 0.14, 0.21, 20),
+    trimMaterial,
+  );
+  lensBarrel.rotation.x = -Math.PI / 2;
+  lensBarrel.position.set(0, -0.015, -0.22);
+  camcorder.add(lensBarrel);
+
+  const lensGlass = new THREE.Mesh(new THREE.SphereGeometry(0.085, 16, 12), glassMaterial);
+  lensGlass.position.set(0, -0.015, -0.33);
+  camcorder.add(lensGlass);
+
+  addBox(camcorder, 0.055, 0.16, 0.06, trimMaterial, -0.14, 0.19, 0.01);
+  addBox(camcorder, 0.055, 0.16, 0.06, trimMaterial, 0.14, 0.19, 0.01);
+  addBox(camcorder, 0.34, 0.055, 0.06, bodyMaterial, 0, 0.27, 0.01);
+  addBox(camcorder, 0.16, 0.12, 0.14, trimMaterial, -0.27, 0.16, 0.035);
+
+  const indicator = new THREE.Mesh(new THREE.SphereGeometry(0.018, 10, 8), indicatorMaterial);
+  indicator.position.set(0.19, 0.075, -0.158);
+  camcorder.add(indicator);
+  return indicatorMaterial;
+}
+
 function addEarth() {
   const earth = new THREE.Group();
   earth.position.set(0, 13, -145);
@@ -197,7 +249,7 @@ function addEarth() {
   earth.add(atmosphere);
 }
 
-function addAstronaut(x, z, suitColor, isSelected) {
+function addAstronaut(x, z, suitColor, isSelected, hasCamcorder) {
   const group = new THREE.Group();
   group.position.set(x, 0, z);
   scene.add(group);
@@ -279,6 +331,9 @@ function addAstronaut(x, z, suitColor, isSelected) {
     group.add(ring);
   }
   group.userData.limbs = limbs;
+  if (hasCamcorder) {
+    group.userData.recordingLight = addProCamcorder(group);
+  }
   return group;
 }
 
@@ -380,7 +435,7 @@ const team = [
 ];
 const astronauts = new Map(team.map(({ role, x, z, color }) => [
   role,
-  addAstronaut(x, z, color, role === selectedRoleKey),
+  addAstronaut(x, z, color, role === selectedRoleKey, role === "recorder"),
 ]));
 const monster = addMonster();
 
@@ -409,6 +464,11 @@ const poseConnection = connectPoseSocket(selectedRoleKey, {
     astronaut.position.set(pose.position.x, 0, pose.position.z);
     astronaut.rotation.y = pose.yaw;
     astronaut.userData.isMoving = pose.moving;
+    astronaut.userData.isRecording = pose.recording;
+    if (astronaut.userData.recordingLight) {
+      astronaut.userData.recordingLight.emissiveIntensity = pose.recording ? 3 : 0;
+      astronaut.userData.recordingLight.color.set(pose.recording ? 0xff263c : 0x19080b);
+    }
   },
   onStatus(status) {
     const messages = {
@@ -422,8 +482,17 @@ const poseConnection = connectPoseSocket(selectedRoleKey, {
 });
 const keys = new Set();
 const movementSpeed = 0.82;
+let isRecording = false;
 let dragging = false;
 let previousPointer = null;
+
+function setRecording(value) {
+  if (!isRecorder) return;
+  isRecording = value;
+  recordingIndicator.hidden = !value;
+  recordingState.textContent = value ? "REC" : "STANDBY";
+  viewfinder.dataset.recording = String(value);
+}
 
 function resize() {
   const { width, height } = mount.getBoundingClientRect();
@@ -439,12 +508,20 @@ function updateLook(deltaX, deltaY) {
 }
 
 renderer.domElement.addEventListener("pointerdown", (event) => {
+  if (event.button === 0) setRecording(true);
   dragging = true;
   previousPointer = { x: event.clientX, y: event.clientY };
   renderer.domElement.setPointerCapture(event.pointerId);
 });
 
 document.addEventListener("pointerup", () => {
+  setRecording(false);
+  dragging = false;
+  previousPointer = null;
+});
+
+document.addEventListener("pointercancel", () => {
+  setRecording(false);
   dragging = false;
   previousPointer = null;
 });
@@ -465,7 +542,10 @@ document.addEventListener("keydown", (event) => {
 });
 
 document.addEventListener("keyup", (event) => keys.delete(event.key.toLowerCase()));
-window.addEventListener("blur", () => keys.clear());
+window.addEventListener("blur", () => {
+  keys.clear();
+  setRecording(false);
+});
 new ResizeObserver(resize).observe(mount);
 resize();
 
@@ -496,6 +576,7 @@ function animate() {
       yaw: player.yaw,
       pitch: player.pitch,
       moving: forward !== 0 || strafe !== 0,
+      recording: isRecording,
     });
     lastPoseSentAt = time;
   }

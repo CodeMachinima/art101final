@@ -41,7 +41,8 @@ function isMonsterPose(message) {
 function isPlayerPose(message) {
   return message?.type === "player-pose"
     && hasValidPose(message)
-    && typeof message.moving === "boolean";
+    && typeof message.moving === "boolean"
+    && typeof message.recording === "boolean";
 }
 
 export function createProjectServer() {
@@ -136,7 +137,9 @@ export function createProjectServer() {
         return;
       }
 
-      if (!isPlayerPose(message) || message.role !== role) {
+      if (!isPlayerPose(message)
+        || message.role !== role
+        || (role !== "recorder" && message.recording)) {
         console.warn(`Rejected invalid player pose from ${role}.`);
         client.close(1008, "Invalid player pose");
         return;
@@ -149,6 +152,7 @@ export function createProjectServer() {
         yaw: message.yaw,
         pitch: message.pitch,
         moving: message.moving,
+        recording: message.recording,
       };
       latestPlayerPoses.set(role, playerPose);
       const serializedPose = JSON.stringify(playerPose);

@@ -17,6 +17,21 @@
           Connecting to WebSocket…
         </span>
       </div>
+      <div class="recorder-viewfinder" id="recorder-viewfinder" hidden aria-label="Recorder viewfinder">
+        <div class="viewfinder-frame" aria-hidden="true">
+          <span class="viewfinder-corner top-left"></span>
+          <span class="viewfinder-corner top-right"></span>
+          <span class="viewfinder-corner bottom-left"></span>
+          <span class="viewfinder-corner bottom-right"></span>
+        </div>
+        <span class="viewfinder-camera-label">SPACE CAM · 01</span>
+        <span class="viewfinder-recording" data-recording="false">
+          <span class="viewfinder-recording-dot" id="recording-indicator" hidden></span>
+          <span id="recording-state" aria-live="polite">STANDBY</span>
+        </span>
+        <span class="viewfinder-focus" aria-hidden="true"></span>
+        <span class="viewfinder-bottom-label">HOLD LEFT MOUSE TO RECORD</span>
+      </div>
       <p class="scene-controls">W A S D to move · Click and drag to look</p>
     </main>
     <script type="module" src="./receiver.js"></script>

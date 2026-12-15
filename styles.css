@@ -165,6 +165,123 @@ a.role-tile:hover, a.role-tile:focus-visible {
   text-shadow: 0 1px 8px #000;
 }
 
+.recorder-viewfinder[hidden],
+.viewfinder-recording-dot[hidden] {
+  display: none;
+}
+
+.recorder-viewfinder {
+  position: absolute;
+  z-index: 2;
+  inset: 0;
+  color: rgba(235, 246, 255, 0.88);
+  font: 11px/1 Arial, Helvetica, sans-serif;
+  letter-spacing: 0.14em;
+  pointer-events: none;
+  text-shadow: 0 1px 5px #000;
+}
+
+.viewfinder-frame {
+  position: absolute;
+  inset: 22px;
+}
+
+.viewfinder-corner {
+  position: absolute;
+  width: 42px;
+  height: 34px;
+  border-color: rgba(235, 246, 255, 0.72);
+  border-style: solid;
+}
+
+.viewfinder-corner.top-left {
+  top: 0;
+  left: 0;
+  border-width: 2px 0 0 2px;
+}
+
+.viewfinder-corner.top-right {
+  top: 0;
+  right: 0;
+  border-width: 2px 2px 0 0;
+}
+
+.viewfinder-corner.bottom-left {
+  bottom: 0;
+  left: 0;
+  border-width: 0 0 2px 2px;
+}
+
+.viewfinder-corner.bottom-right {
+  right: 0;
+  bottom: 0;
+  border-width: 0 2px 2px 0;
+}
+
+.viewfinder-camera-label,
+.viewfinder-recording,
+.viewfinder-bottom-label {
+  position: absolute;
+}
+
+.viewfinder-camera-label {
+  top: 42px;
+  left: 46px;
+}
+
+.viewfinder-recording {
+  top: 84px;
+  right: 40px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: rgba(235, 246, 255, 0.7);
+}
+
+.viewfinder-recording[data-recording="true"] {
+  color: #ff5263;
+}
+
+.viewfinder-recording-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #ff243b;
+  box-shadow: 0 0 12px rgba(255, 36, 59, 0.9);
+}
+
+.viewfinder-focus {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 38px;
+  height: 38px;
+  border: 1px solid rgba(235, 246, 255, 0.55);
+  transform: translate(-50%, -50%);
+}
+
+.viewfinder-focus::before,
+.viewfinder-focus::after {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 5px;
+  height: 1px;
+  background: rgba(235, 246, 255, 0.72);
+  content: "";
+  transform: translate(-50%, -50%);
+}
+
+.viewfinder-focus::after {
+  transform: translate(-50%, -50%) rotate(90deg);
+}
+
+.viewfinder-bottom-label {
+  bottom: 38px;
+  left: 46px;
+  color: rgba(235, 246, 255, 0.68);
+}
+
 .connection-status {
   position: absolute;
   z-index: 1;
