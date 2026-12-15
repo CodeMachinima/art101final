@@ -1,6 +1,6 @@
 import * as THREE from "https://esm.sh/three@0.170.0";
 import { connectPoseSocket } from "./network.js";
-import { playerRoles } from "./players.js";
+import { playerRoles, talkerLines } from "./players.js";
 
 const mount = document.querySelector("#scene");
 const connectionStatus = document.querySelector("#connection-status");
@@ -8,6 +8,7 @@ const params = new URLSearchParams(window.location.search);
 const roleKey = params.get("role");
 const selectedRoleKey = playerRoles[roleKey] ? roleKey : "recorder";
 const selectedRole = playerRoles[selectedRoleKey];
+const isTalker = selectedRoleKey === "talker";
 document.querySelector(".scene-role").textContent = selectedRole.name;
 document.title = `${selectedRole.name} - Space Encounter`;
 const viewfinder = document.querySelector("#recorder-viewfinder");
@@ -15,21 +16,35 @@ const recordingIndicator = document.querySelector("#recording-indicator");
 const recordingState = document.querySelector("#recording-state");
 const isRecorder = selectedRoleKey === "recorder";
 const isShooter = selectedRoleKey === "shooter";
+const isFighter = selectedRoleKey === "uncontrollable";
 const healthMeter = document.querySelector("#monster-health-meter");
 const healthValue = document.querySelector("#monster-health-value");
 const shooterHud = document.querySelector("#shooter-hud");
 const shooterCrosshair = document.querySelector("#shooter-crosshair");
 const shooterStatus = document.querySelector("#shooter-status");
 const fireButton = document.querySelector("#shooter-fire");
+const fighterHud = document.querySelector("#fighter-hud");
+const fighterChargeLabel = document.querySelector("#fighter-charge-label");
+const fighterChargeMeter = document.querySelector("#fighter-charge-meter");
+const talkerHud = document.querySelector("#talker-hud");
+const talkerStatus = document.querySelector("#talker-status");
+const talkerSpeakButton = document.querySelector("#talker-speak");
+const speechBubble = document.querySelector("#speech-bubble");
 const roundOutcome = document.querySelector("#round-outcome");
 viewfinder.hidden = !isRecorder;
 shooterHud.hidden = !isShooter;
 shooterCrosshair.hidden = !isShooter;
+fighterHud.hidden = !isFighter;
+talkerHud.hidden = !isTalker;
 document.querySelector(".scene-controls").textContent = isRecorder
   ? "W A S D to move · Drag to look · Hold left mouse to record"
   : isShooter
     ? "W A S D to move · Drag to aim · Space or FIRE LASER to shoot"
-    : "W A S D to move · Click and drag to look";
+    : isFighter
+      ? "W A S D to move · Drag to aim · Click or hold, then release to punch"
+      : isTalker
+        ? "W A S D to move · Drag to look · Press E or SPEAK to talk"
+      : "W A S D to move · Click and drag to look";
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x030611);
@@ -188,6 +203,32 @@ function createEarthTexture() {
   return texture;
 }
 
+function addMetalFists(parent) {
+  const fists = new THREE.Group();
+  fists.position.set(0, -0.44, -0.95);
+  fists.scale.setScalar(0.62);
+  parent.add(fists);
+
+  const steel = new THREE.MeshStandardMaterial({
+    color: 0xb9c6d0,
+    roughness: 0.24,
+    metalness: 0.9,
+  });
+  const darkSteel = new THREE.MeshStandardMaterial({ color: 0x4c5a67, roughness: 0.38, metalness: 0.82 });
+
+  for (const side of [-1, 1]) {
+    const fist = new THREE.Mesh(new THREE.SphereGeometry(0.13, 12, 10), steel);
+    fist.position.set(side * 0.32, 0, 0);
+    fists.add(fist);
+
+    const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.12, 0.16, 10), darkSteel);
+    cuff.rotation.z = Math.PI / 2;
+    cuff.position.set(side * 0.32, -0.1, 0.035);
+    fists.add(cuff);
+  }
+  return fists;
+}
+
 function addLaserGun(parent, position) {
   const gun = new THREE.Group();
   gun.position.set(position.x, position.y, position.z);
@@ -267,6 +308,26 @@ function addProCamcorder(parent) {
   return indicatorMaterial;
 }
 
+function addMicrophone(parent) {
+  const darkMetal = new THREE.MeshStandardMaterial({ color: 0x202a34, roughness: 0.42, metalness: 0.68 });
+  const microphone = new THREE.Group();
+  microphone.position.set(0.23, 1.99, -0.29);
+  parent.add(microphone);
+
+  const earpiece = new THREE.Mesh(new THREE.SphereGeometry(0.045, 10, 8), darkMetal);
+  earpiece.position.set(0.015, 0, 0);
+  microphone.add(earpiece);
+
+  const boom = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.19, 8), darkMetal);
+  boom.rotation.z = Math.PI / 2;
+  boom.position.set(-0.085, -0.07, -0.025);
+  microphone.add(boom);
+
+  const capsule = new THREE.Mesh(new THREE.SphereGeometry(0.035, 10, 8), darkMetal);
+  capsule.position.set(-0.18, -0.07, -0.025);
+  microphone.add(capsule);
+}
+
 function addEarth() {
   const earth = new THREE.Group();
   earth.position.set(0, 13, -145);
@@ -297,7 +358,7 @@ function addEarth() {
   earth.add(atmosphere);
 }
 
-function addAstronaut(x, z, suitColor, isSelected, hasCamcorder, hasLaserGun) {
+function addAstronaut(x, z, suitColor, isSelected, hasCamcorder, hasLaserGun, hasMetalGloves, hasMicrophone) {
   const group = new THREE.Group();
   group.position.set(x, 0, z);
   scene.add(group);
@@ -316,6 +377,12 @@ function addAstronaut(x, z, suitColor, isSelected, hasCamcorder, hasLaserGun) {
     roughness: 0.42,
     metalness: 0.28,
   });
+  const gloveMaterial = hasMetalGloves
+    ? new THREE.MeshStandardMaterial({ color: 0xb9c6d0, roughness: 0.24, metalness: 0.9 })
+    : materials.glove;
+  const gloveCuffMaterial = hasMetalGloves
+    ? new THREE.MeshStandardMaterial({ color: 0x4c5a67, roughness: 0.38, metalness: 0.82 })
+    : null;
 
   const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.34, 0.6, 4, 10), suit);
   torso.position.y = 1.18;
@@ -345,6 +412,7 @@ function addAstronaut(x, z, suitColor, isSelected, hasCamcorder, hasLaserGun) {
 
   const visorStripe = addBox(group, 0.07, 0.32, 0.025, accent, 0, 1.97, -0.28);
   visorStripe.rotation.z = 0.15;
+  if (hasMicrophone) addMicrophone(group);
 
   for (const side of [-1, 1]) {
     const arm = new THREE.Mesh(new THREE.CapsuleGeometry(0.105, 0.46, 3, 8), suit);
@@ -354,9 +422,14 @@ function addAstronaut(x, z, suitColor, isSelected, hasCamcorder, hasLaserGun) {
     group.add(arm);
     limbs.arms.push(arm);
 
-    const glove = new THREE.Mesh(new THREE.SphereGeometry(0.13, 10, 8), materials.glove);
+    const glove = new THREE.Mesh(new THREE.SphereGeometry(0.13, 10, 8), gloveMaterial);
     glove.position.set(side * 0.45, 0.78, -0.02);
     group.add(glove);
+    if (gloveCuffMaterial) {
+      const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 0.12, 10), gloveCuffMaterial);
+      cuff.position.set(side * 0.43, 0.83, -0.02);
+      group.add(cuff);
+    }
 
     const leg = new THREE.Mesh(new THREE.CapsuleGeometry(0.14, 0.48, 3, 8), materials.suitShade);
     leg.position.set(side * 0.17, 0.43, 0);
@@ -379,6 +452,7 @@ function addAstronaut(x, z, suitColor, isSelected, hasCamcorder, hasLaserGun) {
     group.add(ring);
   }
   group.userData.limbs = limbs;
+  group.userData.isFighter = hasMetalGloves;
   if (hasCamcorder) {
     group.userData.recordingLight = addProCamcorder(group);
   }
@@ -469,14 +543,32 @@ function animateWalking(group, delta) {
   const limbs = group.userData.limbs;
   const phase = (group.userData.walkPhase ?? 0) + delta * 8;
   const stride = group.userData.isMoving ? 0.3 : 0;
+  const punchProgress = group.userData.punchStartedAt === undefined
+    ? 1
+    : (performance.now() - group.userData.punchStartedAt) / 300;
+  const punchStrength = punchProgress >= 0 && punchProgress < 1
+    ? Math.sin(punchProgress * Math.PI)
+    : 0;
+  if (punchProgress >= 1) delete group.userData.punchStartedAt;
   group.userData.walkPhase = phase;
 
   limbs.legs.forEach((leg, index) => {
     leg.rotation.x = Math.sin(phase + index * Math.PI) * stride;
   });
   limbs.arms.forEach((arm, index) => {
-    arm.rotation.x = Math.sin(phase + index * Math.PI + Math.PI) * stride * 0.6;
+    const jab = group.userData.isFighter && index === 0 ? 1.05 * punchStrength : 0;
+    arm.rotation.x = Math.sin(phase + index * Math.PI + Math.PI) * stride * 0.6 + jab;
   });
+}
+
+function animateFighterViewFists() {
+  if (!fighterViewFists) return;
+  const startedAt = fighterViewFists.userData.punchStartedAt;
+  const progress = startedAt === undefined ? 1 : (performance.now() - startedAt) / 300;
+  const punchStrength = progress >= 0 && progress < 1 ? Math.sin(progress * Math.PI) : 0;
+  if (progress >= 1) delete fighterViewFists.userData.punchStartedAt;
+  fighterViewFists.position.z = -0.95 - punchStrength * 0.2;
+  fighterViewFists.rotation.x = -punchStrength * 0.28;
 }
 
 addSpace();
@@ -493,12 +585,15 @@ const astronauts = new Map(team.map(({ role, x, z, color }) => [
     role === selectedRoleKey,
     role === "recorder",
     role === "shooter",
+    role === "uncontrollable",
+    role === "talker",
   ),
 ]));
 if (isShooter) {
   const firstPersonGun = addLaserGun(camera, { x: 0.42, y: -0.37, z: -0.74 });
   firstPersonGun.scale.setScalar(0.62);
 }
+const fighterViewFists = isFighter ? addMetalFists(camera) : null;
 const monster = addMonster();
 
 const laserColors = {
@@ -510,6 +605,122 @@ const laserColors = {
 let gamePhase = "playing";
 let nextShotAt = 0;
 let shooterStatusUntil = 0;
+let fighterChargeStartedAt = null;
+let fighterStatusUntil = 0;
+let nextTalkAt = 0;
+let talkerStatusUntil = 0;
+let activeSpeech = null;
+
+function punchDamageForCharge(heldMs) {
+  if (heldMs >= 60000) return 50;
+  if (heldMs >= 40000) return 40;
+  if (heldMs >= 25000) return 30;
+  if (heldMs >= 10000) return 20;
+  return 10;
+}
+
+function updateFighterCharge() {
+  if (!isFighter) return;
+  if (fighterChargeStartedAt !== null) {
+    const heldMs = Math.min(60000, performance.now() - fighterChargeStartedAt);
+    fighterChargeMeter.value = heldMs;
+    fighterChargeLabel.textContent = `HOLDING · ${Math.floor(heldMs / 1000)}s · ${punchDamageForCharge(heldMs)} HP`;
+    return;
+  }
+  if (performance.now() >= fighterStatusUntil) {
+    fighterChargeMeter.value = 0;
+    fighterChargeLabel.textContent = "CLICK OR HOLD, THEN RELEASE TO PUNCH";
+  }
+}
+
+function updateTalkerControls() {
+  if (!isTalker) return;
+  const remaining = Math.max(0, Math.ceil((nextTalkAt - Date.now()) / 1000));
+  talkerSpeakButton.disabled = gamePhase !== "playing" || remaining > 0;
+  if (gamePhase !== "playing") {
+    talkerStatus.textContent = "ROUND OVER";
+  } else if (remaining > 0) {
+    talkerStatus.textContent = `NEXT SPEECH IN ${remaining}s`;
+  } else if (Date.now() >= talkerStatusUntil) {
+    talkerStatus.textContent = "PRESS E OR SPEAK";
+  }
+}
+
+function speak() {
+  if (!isTalker || gamePhase !== "playing" || Date.now() < nextTalkAt) return;
+  const lineId = Math.floor(Math.random() * talkerLines.length);
+  if (!poseConnection.sendTalk(lineId)) {
+    talkerStatus.textContent = "WAITING FOR WEBSOCKET";
+    talkerStatusUntil = Date.now() + 1500;
+    return;
+  }
+  nextTalkAt = Date.now() + 8000;
+  talkerStatus.textContent = "SPEECH SENT";
+  talkerStatusUntil = Date.now() + 1800;
+  updateTalkerControls();
+}
+
+function showSpeech(talk) {
+  activeSpeech = {
+    lineId: talk.lineId,
+    position: talk.position,
+    expiresAt: performance.now() + talk.durationMs,
+  };
+  if (isTalker) {
+    nextTalkAt = Date.now() + talk.durationMs + talk.cooldownMs;
+    talkerStatus.textContent = "SPEECH SENT";
+    talkerStatusUntil = Date.now() + 1800;
+    updateTalkerControls();
+  }
+}
+
+function updateSpeechBubble() {
+  if (!activeSpeech || performance.now() >= activeSpeech.expiresAt) {
+    activeSpeech = null;
+    speechBubble.hidden = true;
+    return;
+  }
+
+  const talker = astronauts.get("talker");
+  const x = selectedRoleKey === "talker" ? player.x : talker?.position.x ?? activeSpeech.position.x;
+  const z = selectedRoleKey === "talker" ? player.z : talker?.position.z ?? activeSpeech.position.z;
+  const anchor = new THREE.Vector3(x, 2.8, z).project(camera);
+  const { width, height } = mount.getBoundingClientRect();
+  speechBubble.hidden = anchor.z < -1
+    || anchor.z > 1
+    || Math.abs(anchor.x) > 1
+    || Math.abs(anchor.y) > 1;
+  if (speechBubble.hidden) return;
+
+  speechBubble.textContent = talkerLines[activeSpeech.lineId].space;
+  speechBubble.style.left = `${(anchor.x + 1) * width / 2}px`;
+  speechBubble.style.top = `${(1 - anchor.y) * height / 2}px`;
+}
+
+function setFighterChargeMessage(message, durationMs = 1800) {
+  fighterChargeLabel.textContent = message;
+  fighterStatusUntil = performance.now() + durationMs;
+}
+
+function releaseFighterCharge() {
+  if (!isFighter || fighterChargeStartedAt === null) return;
+  const heldMs = Math.min(60000, performance.now() - fighterChargeStartedAt);
+  fighterChargeStartedAt = null;
+  fighterChargeMeter.value = 0;
+  if (!poseConnection.sendPunch(heldMs)) {
+    setFighterChargeMessage("WAITING FOR WEBSOCKET");
+    return;
+  }
+  setFighterChargeMessage(`PUNCH · ${punchDamageForCharge(heldMs)} HP`);
+}
+
+function cancelFighterCharge() {
+  fighterChargeStartedAt = null;
+  if (isFighter) {
+    fighterChargeMeter.value = 0;
+    setFighterChargeMessage("PUNCH CHARGE CANCELLED");
+  }
+}
 
 function showRoundOutcome(outcome) {
   gamePhase = outcome;
@@ -602,6 +813,7 @@ const poseConnection = connectPoseSocket(selectedRoleKey, {
     gamePhase = state.phase;
     if (gamePhase !== "playing") showRoundOutcome(gamePhase);
     updateShooterControls();
+    updateTalkerControls();
   },
   onMonsterPose(pose) {
     hasRemoteMonsterPose = true;
@@ -647,8 +859,37 @@ const poseConnection = connectPoseSocket(selectedRoleKey, {
     shooterStatusUntil = Date.now() + 1500;
     updateShooterControls();
   },
+  onPunchFired(punch) {
+    const fighter = astronauts.get("uncontrollable");
+    if (fighter) fighter.userData.punchStartedAt = performance.now();
+    if (fighterViewFists) fighterViewFists.userData.punchStartedAt = performance.now();
+  },
+  onPunchResult(result) {
+    if (!isFighter || result.hit) return;
+    const status = result.reason === "out-of-range"
+      ? "GET CLOSER TO THE MONSTER"
+      : result.reason === "not-ready"
+        ? "WAITING FOR PLAYER SYNC"
+        : "ROUND OVER";
+    setFighterChargeMessage(status);
+  },
+  onTalkFired(talk) {
+    showSpeech(talk);
+  },
+  onTalkRejected(rejection) {
+    if (!isTalker) return;
+    nextTalkAt = Date.now() + rejection.retryAfterMs;
+    talkerStatus.textContent = rejection.reason === "cooldown"
+      ? "SPEECH COOLDOWN"
+      : rejection.reason === "not-ready"
+        ? "WAITING FOR PLAYER SYNC"
+        : "ROUND OVER";
+    talkerStatusUntil = Date.now() + 1800;
+    updateTalkerControls();
+  },
   onRoundOver(result) {
     showRoundOutcome(result.outcome);
+    updateTalkerControls();
   },
   onStatus(status) {
     const messages = {
@@ -688,9 +929,13 @@ function updateLook(deltaX, deltaY) {
 }
 
 fireButton.addEventListener("click", fireLaser);
+talkerSpeakButton.addEventListener("click", speak);
 
 renderer.domElement.addEventListener("pointerdown", (event) => {
   if (event.button === 0) setRecording(true);
+  if (event.button === 0 && isFighter && gamePhase === "playing") {
+    fighterChargeStartedAt = performance.now();
+  }
   dragging = true;
   previousPointer = { x: event.clientX, y: event.clientY };
   renderer.domElement.setPointerCapture(event.pointerId);
@@ -698,12 +943,14 @@ renderer.domElement.addEventListener("pointerdown", (event) => {
 
 document.addEventListener("pointerup", () => {
   setRecording(false);
+  releaseFighterCharge();
   dragging = false;
   previousPointer = null;
 });
 
 document.addEventListener("pointercancel", () => {
   setRecording(false);
+  cancelFighterCharge();
   dragging = false;
   previousPointer = null;
 });
@@ -716,6 +963,12 @@ document.addEventListener("pointermove", (event) => {
 });
 
 document.addEventListener("keydown", (event) => {
+  if (event.code === "KeyE" && isTalker) {
+    event.preventDefault();
+    if (!event.repeat) speak();
+    return;
+  }
+
   if (event.code === "Space" && isShooter) {
     event.preventDefault();
     if (!event.repeat) fireLaser();
@@ -733,6 +986,7 @@ document.addEventListener("keyup", (event) => keys.delete(event.key.toLowerCase(
 window.addEventListener("blur", () => {
   keys.clear();
   setRecording(false);
+  cancelFighterCharge();
 });
 new ResizeObserver(resize).observe(mount);
 resize();
@@ -753,6 +1007,8 @@ function animate() {
   const time = clock.elapsedTime;
   if (time - lastShooterHudUpdate >= 0.1) {
     updateShooterControls();
+    updateFighterCharge();
+    updateTalkerControls();
     lastShooterHudUpdate = time;
   }
   if (!hasRemoteMonsterPose) {
@@ -762,6 +1018,9 @@ function animate() {
   monsterLight.position.set(monster.position.x, 2.3, monster.position.z);
   astronauts.forEach((astronaut) => animateWalking(astronaut, delta));
   animateWalking(monster, delta);
+  animateFighterViewFists();
+  camera.updateMatrixWorld();
+  updateSpeechBubble();
 
   if (time - lastPoseSentAt >= 0.05) {
     poseConnection.sendPlayerPose({

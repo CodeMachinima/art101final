@@ -17,6 +17,10 @@ The monster page sends its position and look direction to the server, which rela
 
 The Shooter aims by dragging and fires with **Space** or the on-screen button. The server enforces a five-second reload and chooses each laser/spitball type: red (60%, 10 HP), blue (25%, 25 HP), purple (10%, 50 HP), or green (5%, 37 HP). Only confirmed hits reduce the monster's shared 1000 HP; all receiver roles see the health bar, while the Monster POV does not. If health reaches zero, the monster is stopped; if it reaches the exit first, the monster wins. New clients get the latest poses and game state when they connect. If the server is unavailable, receiver pages show a local monster preview.
 
+The Uncontrollable role is the Fighter. Click or hold the left mouse button, then release to punch; the fighter must be within 1.8 scene units of the monster for the hit to count. A click deals 10 HP, while holds of 10, 25, 40, and 60 seconds deal 20, 30, 40, and 50 HP. The matching hallway attacker uses bare hands. Hits blur the Monster's view for 5, 10, 20, or 30 seconds; the 40- and 50-HP hits also shake the camera, and the 50-HP hit adds a white flash and inverts movement for 30 seconds. Receiver characters do not have health.
+
+The Talker can press **E** or click **SPEAK** to choose one of five paired lines at random. The space line appears above the Talker with a microphone; its paired hallway line appears above the bare-handed hallway character. Each bubble lasts five seconds and can deal 10 HP once if the Monster aims within a 10-degree cone around its center during that time. The Talker can speak again three seconds after the bubble disappears.
+
 Pose messages use these JSON shapes:
 
 ```json

@@ -43,7 +43,16 @@
         <span class="shooter-status" id="shooter-status">SPACE TO FIRE</span>
         <button class="shooter-fire" id="shooter-fire" type="button">FIRE LASER</button>
       </div>
+      <div class="fighter-hud" id="fighter-hud" hidden>
+        <span id="fighter-charge-label">CLICK OR HOLD, THEN RELEASE TO PUNCH</span>
+        <progress id="fighter-charge-meter" max="60000" value="0" aria-label="Punch charge"></progress>
+      </div>
+      <div class="talker-hud" id="talker-hud" hidden>
+        <span id="talker-status">PRESS E OR SPEAK</span>
+        <button id="talker-speak" type="button">SPEAK</button>
+      </div>
       <span class="shooter-crosshair" id="shooter-crosshair" hidden aria-hidden="true"></span>
+      <div class="speech-bubble space-speech-bubble" id="speech-bubble" hidden role="status" aria-live="polite"></div>
       <div class="round-outcome" id="round-outcome" hidden role="status" aria-live="assertive"></div>
       <p class="scene-controls">W A S D to move · Click and drag to look</p>
     </main>

@@ -1,10 +1,12 @@
 import * as THREE from "https://esm.sh/three@0.170.0";
 import { connectPoseSocket } from "./network.js";
-import { playerRoles } from "./players.js";
+import { playerRoles, talkerLines } from "./players.js";
 
 const mount = document.querySelector("#scene");
 const connectionStatus = document.querySelector("#connection-status");
 const roundOutcome = document.querySelector("#round-outcome");
+const impactFlash = document.querySelector("#impact-flash");
+const speechBubble = document.querySelector("#speech-bubble");
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0xbcbcbc);
@@ -140,7 +142,7 @@ function addExitLight() {
   addBox(5.4, 0.16, 0.7, materials.light, 0, 4.75, -131.8);
 }
 
-function addPlaceholderPerson(x, z, color, isRecorder, isShooter) {
+function addPlaceholderPerson(x, z, color, isRecorder, isShooter, isFighter) {
   const group = new THREE.Group();
   group.position.set(x, 0, z);
   scene.add(group);
@@ -170,6 +172,11 @@ function addPlaceholderPerson(x, z, color, isRecorder, isShooter) {
     arm.rotation.z = side * -0.08;
     arm.castShadow = true;
     group.add(arm);
+    if (isFighter) {
+      const hand = new THREE.Mesh(new THREE.SphereGeometry(0.085, 10, 8), skin);
+      hand.position.y = -0.35;
+      arm.add(hand);
+    }
     limbs.arms.push(arm);
 
     const leg = new THREE.Mesh(new THREE.CapsuleGeometry(0.12, 0.56, 3, 6), pants);
@@ -237,13 +244,21 @@ function addPlaceholderPerson(x, z, color, isRecorder, isShooter) {
   }
 
   group.userData.limbs = limbs;
+  group.userData.isFighter = isFighter;
   return group;
 }
 
 function addPlaceholders() {
   return new Map(Object.entries(playerRoles).map(([role, { x, z, color }]) => [
     role,
-    addPlaceholderPerson(x, z, color, role === "recorder", role === "shooter"),
+    addPlaceholderPerson(
+      x,
+      z,
+      color,
+      role === "recorder",
+      role === "shooter",
+      role === "uncontrollable",
+    ),
   ]));
 }
 
@@ -251,13 +266,21 @@ function animateWalking(group, delta) {
   const limbs = group.userData.limbs;
   const phase = (group.userData.walkPhase ?? 0) + delta * 8;
   const stride = group.userData.isMoving ? 0.3 : 0;
+  const punchProgress = group.userData.punchStartedAt === undefined
+    ? 1
+    : (performance.now() - group.userData.punchStartedAt) / 300;
+  const punchStrength = punchProgress >= 0 && punchProgress < 1
+    ? Math.sin(punchProgress * Math.PI)
+    : 0;
+  if (punchProgress >= 1) delete group.userData.punchStartedAt;
   group.userData.walkPhase = phase;
 
   limbs.legs.forEach((leg, index) => {
     leg.rotation.x = Math.sin(phase + index * Math.PI) * stride;
   });
   limbs.arms.forEach((arm, index) => {
-    arm.rotation.x = Math.sin(phase + index * Math.PI + Math.PI) * stride * 0.6;
+    const jab = group.userData.isFighter && index === 0 ? 1.05 * punchStrength : 0;
+    arm.rotation.x = Math.sin(phase + index * Math.PI + Math.PI) * stride * 0.6 + jab;
   });
 }
 
@@ -273,6 +296,11 @@ const movementSpeed = 0.82;
 let currentMovementSpeed = movementSpeed;
 const exitZ = -132;
 let isRoundOver = false;
+let blurUntil = 0;
+let cameraShakeUntil = 0;
+let invertControlsUntil = 0;
+let impactFlashStartedAt = 0;
+let impactFlashUntil = 0;
 const spitballs = [];
 const spitballColors = {
   red: { color: 0xff3348, radius: 0.035 },
@@ -280,6 +308,7 @@ const spitballColors = {
   green: { color: 0x62f28a, radius: 0.09 },
   purple: { color: 0xc36aff, radius: 0.13 },
 };
+let activeSpeech = null;
 const poseConnection = connectPoseSocket("monster", {
   onMonsterPose: () => {},
   onPlayerPose(pose) {
@@ -321,6 +350,26 @@ const poseConnection = connectPoseSocket("monster", {
       duration: Math.max(140, start.distanceTo(end) / 32 * 1000),
     });
   },
+  onPunchFired(punch) {
+    const now = performance.now();
+    blurUntil = Math.max(blurUntil, now + punch.blurMs);
+    cameraShakeUntil = Math.max(cameraShakeUntil, now + punch.shakeMs);
+    invertControlsUntil = Math.max(invertControlsUntil, now + punch.invertMs);
+    if (punch.flashMs > 0) {
+      impactFlashStartedAt = now;
+      impactFlashUntil = now + punch.flashMs;
+      impactFlash.hidden = false;
+    }
+
+    const fighter = players.get("uncontrollable");
+    if (fighter) fighter.userData.punchStartedAt = now;
+  },
+  onTalkFired(talk) {
+    activeSpeech = {
+      lineId: talk.lineId,
+      expiresAt: performance.now() + talk.durationMs,
+    };
+  },
   onRoundOver(result) {
     isRoundOver = true;
     keys.clear();
@@ -357,6 +406,7 @@ function updateLook(deltaX, deltaY) {
 
 const recorderCameraTarget = new THREE.Vector3();
 const monsterLookDirection = new THREE.Vector3();
+const speechBubbleAnchor = new THREE.Vector3();
 function isLookingAtRecordingPhone() {
   const recorder = players.get("recorder");
   if (!recorder?.userData.isRecording || !recorder.userData.recordingTarget) return false;
@@ -369,6 +419,32 @@ function isLookingAtRecordingPhone() {
   if (recorderCameraTarget.lengthSq() > 26 * 26) return false;
   camera.getWorldDirection(monsterLookDirection);
   return recorderCameraTarget.normalize().dot(monsterLookDirection) >= Math.cos(THREE.MathUtils.degToRad(18));
+}
+
+function updateSpeechBubble() {
+  if (!activeSpeech || performance.now() >= activeSpeech.expiresAt) {
+    activeSpeech = null;
+    speechBubble.hidden = true;
+    return;
+  }
+
+  const talker = players.get("talker");
+  if (!talker) {
+    speechBubble.hidden = true;
+    return;
+  }
+
+  speechBubbleAnchor.set(talker.position.x, 2.8, talker.position.z).project(camera);
+  const { width, height } = mount.getBoundingClientRect();
+  speechBubble.hidden = speechBubbleAnchor.z < -1
+    || speechBubbleAnchor.z > 1
+    || Math.abs(speechBubbleAnchor.x) > 1
+    || Math.abs(speechBubbleAnchor.y) > 1;
+  if (speechBubble.hidden) return;
+
+  speechBubble.textContent = talkerLines[activeSpeech.lineId].hallway;
+  speechBubble.style.left = `${(speechBubbleAnchor.x + 1) * width / 2}px`;
+  speechBubble.style.top = `${(1 - speechBubbleAnchor.y) * height / 2}px`;
 }
 
 renderer.domElement.addEventListener("pointerdown", (event) => {
@@ -409,8 +485,13 @@ const clock = new THREE.Clock();
 function animate() {
   const delta = Math.min(clock.getDelta(), 0.05);
   const time = clock.elapsedTime;
+  const effectTime = performance.now();
   let forward = Number(keys.has("w") || keys.has("arrowup")) - Number(keys.has("s") || keys.has("arrowdown"));
   let strafe = Number(keys.has("d") || keys.has("arrowright")) - Number(keys.has("a") || keys.has("arrowleft"));
+  if (effectTime < invertControlsUntil) {
+    forward *= -1;
+    strafe *= -1;
+  }
   const length = Math.hypot(forward, strafe) || 1;
   forward /= length;
   strafe /= length;
@@ -422,9 +503,31 @@ function animate() {
   player.z += (-Math.sin(player.yaw) * strafe - Math.cos(player.yaw) * forward) * step;
   player.x = THREE.MathUtils.clamp(player.x, -4.85, 4.85);
   player.z = THREE.MathUtils.clamp(player.z, exitZ + 1.5, 13.2);
-  camera.position.set(player.x, 1.68, player.z);
+  const shake = effectTime < cameraShakeUntil;
+  const effectSeconds = effectTime / 1000;
+  const yawShake = shake ? Math.sin(effectSeconds * 16) * 0.16 : 0;
+  const pitchShake = shake ? Math.cos(effectSeconds * 13) * 0.12 : 0;
+  camera.position.set(
+    player.x + (shake ? Math.sin(effectSeconds * 19) * 0.1 : 0),
+    1.68 + (shake ? Math.sin(effectSeconds * 17) * 0.07 : 0),
+    player.z + (shake ? Math.cos(effectSeconds * 15) * 0.1 : 0),
+  );
+  camera.rotation.set(
+    THREE.MathUtils.clamp(player.pitch + pitchShake, -1.08, 1.08),
+    player.yaw + yawShake,
+    0,
+  );
+  camera.updateMatrixWorld();
+  renderer.domElement.style.filter = effectTime < blurUntil ? "blur(4px)" : "";
+  if (effectTime < impactFlashUntil) {
+    impactFlash.hidden = false;
+    impactFlash.style.opacity = String(0.92 * (impactFlashUntil - effectTime) / (impactFlashUntil - impactFlashStartedAt));
+  } else {
+    impactFlash.hidden = true;
+  }
 
   players.forEach((playerCharacter) => animateWalking(playerCharacter, delta));
+  updateSpeechBubble();
   for (let index = spitballs.length - 1; index >= 0; index -= 1) {
     const projectile = spitballs[index];
     const progress = (performance.now() - projectile.startedAt) / projectile.duration;
@@ -440,8 +543,8 @@ function animate() {
   if (time - lastPoseSentAt >= 0.05) {
     poseConnection.sendMonsterPose({
       position: { x: player.x, z: player.z },
-      yaw: player.yaw,
-      pitch: player.pitch,
+      yaw: player.yaw + yawShake,
+      pitch: THREE.MathUtils.clamp(player.pitch + pitchShake, -1.08, 1.08),
       moving: !isRoundOver && (forward !== 0 || strafe !== 0),
     });
     lastPoseSentAt = time;

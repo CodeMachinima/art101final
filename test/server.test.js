@@ -358,3 +358,273 @@ test("stops the monster when its shared health reaches zero", async (t) => {
     }
   }
 });
+
+test("applies one charged fighter punch per release with matching screen effects", async (t) => {
+  const { socketUrl } = await startProjectServer(t);
+  const monster = await connectRole(socketUrl, "monster");
+  const fighter = await connectRole(socketUrl, "uncontrollable");
+  const receivers = [
+    fighter,
+    await connectRole(socketUrl, "recorder"),
+    await connectRole(socketUrl, "shooter"),
+    await connectRole(socketUrl, "talker"),
+  ];
+  const initialGameState = {
+    type: "game-state",
+    maxHealth: 1000,
+    health: 1000,
+    phase: "playing",
+  };
+  for (const receiver of receivers) {
+    assert.deepEqual(await receiver.nextMessage(), initialGameState);
+  }
+
+  const monsterPose = {
+    type: "monster-pose",
+    position: { x: 0, z: 6 },
+    yaw: 0,
+    pitch: 0,
+    moving: false,
+  };
+  monster.socket.send(JSON.stringify(monsterPose));
+  for (const receiver of receivers) {
+    assert.deepEqual(await receiver.nextMessage(), monsterPose);
+  }
+
+  const fighterPose = {
+    type: "player-pose",
+    role: "uncontrollable",
+    position: { x: 0, z: 7.5 },
+    yaw: 0,
+    pitch: 0,
+    moving: false,
+    recording: false,
+  };
+  fighter.socket.send(JSON.stringify(fighterPose));
+  assert.deepEqual(await monster.nextMessage(), fighterPose);
+  for (const receiver of receivers.slice(1)) {
+    assert.deepEqual(await receiver.nextMessage(), fighterPose);
+  }
+
+  const expectedPunches = [
+    { heldMs: 0, damage: 10, blurMs: 0, shakeMs: 0, flashMs: 0, invertMs: 0, health: 990 },
+    { heldMs: 10000, damage: 20, blurMs: 5000, shakeMs: 0, flashMs: 0, invertMs: 0, health: 970 },
+    { heldMs: 25000, damage: 30, blurMs: 10000, shakeMs: 0, flashMs: 0, invertMs: 0, health: 940 },
+    { heldMs: 40000, damage: 40, blurMs: 20000, shakeMs: 20000, flashMs: 0, invertMs: 0, health: 900 },
+    { heldMs: 60000, damage: 50, blurMs: 30000, shakeMs: 30000, flashMs: 130, invertMs: 30000, health: 850 },
+  ];
+  for (const expected of expectedPunches) {
+    fighter.socket.send(JSON.stringify({ type: "punch", heldMs: expected.heldMs }));
+    const punch = await fighter.nextMessage();
+    assert.deepEqual(punch, {
+      type: "punch-fired",
+      role: "uncontrollable",
+      heldMs: expected.heldMs,
+      damage: expected.damage,
+      blurMs: expected.blurMs,
+      shakeMs: expected.shakeMs,
+      flashMs: expected.flashMs,
+      invertMs: expected.invertMs,
+      position: { x: 0, z: 6 },
+    });
+    assert.deepEqual(await monster.nextMessage(), punch);
+
+    for (const receiver of receivers.slice(1)) {
+      assert.deepEqual(await receiver.nextMessage(), punch);
+      assert.deepEqual(await receiver.nextMessage(), {
+        type: "game-state",
+        maxHealth: 1000,
+        health: expected.health,
+        phase: "playing",
+      });
+    }
+    assert.deepEqual(await fighter.nextMessage(), {
+      type: "game-state",
+      maxHealth: 1000,
+      health: expected.health,
+      phase: "playing",
+    });
+  }
+
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.deepEqual(monster.messages, []);
+});
+
+test("fighter punches only damage the monster at close range", async (t) => {
+  const { socketUrl } = await startProjectServer(t);
+  const monster = await connectRole(socketUrl, "monster");
+  const fighter = await connectRole(socketUrl, "uncontrollable");
+  await fighter.nextMessage();
+
+  monster.socket.send(JSON.stringify({
+    type: "monster-pose",
+    position: { x: 0, z: 6 },
+    yaw: 0,
+    pitch: 0,
+    moving: false,
+  }));
+  await fighter.nextMessage();
+  fighter.socket.send(JSON.stringify({
+    type: "player-pose",
+    role: "uncontrollable",
+    position: { x: 0, z: 8.5 },
+    yaw: 0,
+    pitch: 0,
+    moving: false,
+    recording: false,
+  }));
+  await monster.nextMessage();
+
+  fighter.socket.send(JSON.stringify({ type: "punch", heldMs: 60000 }));
+  assert.deepEqual(await fighter.nextMessage(), {
+    type: "punch-result",
+    hit: false,
+    reason: "out-of-range",
+  });
+
+  const newReceiver = await connectRole(socketUrl, "talker");
+  assert.deepEqual(await newReceiver.nextMessage(), {
+    type: "game-state",
+    maxHealth: 1000,
+    health: 1000,
+    phase: "playing",
+  });
+});
+
+test("rejects punches from roles other than the fighter", async (t) => {
+  const { socketUrl } = await startProjectServer(t);
+  const talker = await connectRole(socketUrl, "talker");
+  const closed = once(talker.socket, "close");
+  talker.socket.send(JSON.stringify({ type: "punch", heldMs: 10000 }));
+
+  const [code] = await closed;
+  assert.equal(code, 1008);
+});
+
+test("talk bubbles damage the monster once when its view is aimed at the bubble", async (t) => {
+  let currentTime = 1000;
+  const { socketUrl } = await startProjectServer(t, { now: () => currentTime });
+  const monster = await connectRole(socketUrl, "monster");
+  const talker = await connectRole(socketUrl, "talker");
+  assert.deepEqual(await talker.nextMessage(), {
+    type: "game-state",
+    maxHealth: 1000,
+    health: 1000,
+    phase: "playing",
+  });
+
+  const monsterPose = {
+    type: "monster-pose",
+    position: { x: 0, z: 6 },
+    yaw: 0,
+    pitch: 0,
+    moving: false,
+  };
+  monster.socket.send(JSON.stringify(monsterPose));
+  assert.deepEqual(await talker.nextMessage(), monsterPose);
+
+  const talkerPose = {
+    type: "player-pose",
+    role: "talker",
+    position: { x: 0, z: 0 },
+    yaw: 0,
+    pitch: 0,
+    moving: false,
+    recording: false,
+  };
+  talker.socket.send(JSON.stringify(talkerPose));
+  assert.deepEqual(await monster.nextMessage(), talkerPose);
+
+  talker.socket.send(JSON.stringify({ type: "talk", lineId: 0 }));
+  const speech = {
+    type: "talk-fired",
+    talkId: 1,
+    lineId: 0,
+    position: { x: 0, z: 0 },
+    durationMs: 5000,
+    cooldownMs: 3000,
+  };
+  assert.deepEqual(await talker.nextMessage(), speech);
+  assert.deepEqual(await monster.nextMessage(), speech);
+
+  currentTime = 5999;
+  const aimedPose = { ...monsterPose, pitch: Math.atan2(1.12, 6) };
+  monster.socket.send(JSON.stringify(aimedPose));
+  assert.deepEqual(await talker.nextMessage(), aimedPose);
+  assert.deepEqual(await talker.nextMessage(), {
+    type: "game-state",
+    maxHealth: 1000,
+    health: 990,
+    phase: "playing",
+  });
+
+  currentTime = 6000;
+  monster.socket.send(JSON.stringify(aimedPose));
+  assert.deepEqual(await talker.nextMessage(), aimedPose);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.deepEqual(talker.messages, []);
+  assert.deepEqual(monster.messages, []);
+
+  talker.socket.send(JSON.stringify({ type: "talk", lineId: 1 }));
+  assert.deepEqual(await talker.nextMessage(), {
+    type: "talk-rejected",
+    reason: "cooldown",
+    retryAfterMs: 3000,
+  });
+});
+
+test("talk bubbles expire after five seconds and cannot damage afterward", async (t) => {
+  let currentTime = 2000;
+  const { socketUrl } = await startProjectServer(t, { now: () => currentTime });
+  const monster = await connectRole(socketUrl, "monster");
+  const talker = await connectRole(socketUrl, "talker");
+  await talker.nextMessage();
+
+  const monsterPose = {
+    type: "monster-pose",
+    position: { x: 0, z: 6 },
+    yaw: 0,
+    pitch: 0,
+    moving: false,
+  };
+  monster.socket.send(JSON.stringify(monsterPose));
+  await talker.nextMessage();
+  talker.socket.send(JSON.stringify({
+    type: "player-pose",
+    role: "talker",
+    position: { x: 0, z: 0 },
+    yaw: 0,
+    pitch: 0,
+    moving: false,
+    recording: false,
+  }));
+  await monster.nextMessage();
+
+  talker.socket.send(JSON.stringify({ type: "talk", lineId: 2 }));
+  assert.equal((await talker.nextMessage()).type, "talk-fired");
+  assert.equal((await monster.nextMessage()).type, "talk-fired");
+
+  currentTime = 7000;
+  const aimedPose = { ...monsterPose, pitch: Math.atan2(1.12, 6) };
+  monster.socket.send(JSON.stringify(aimedPose));
+  assert.deepEqual(await talker.nextMessage(), aimedPose);
+
+  const observer = await connectRole(socketUrl, "shooter");
+  assert.deepEqual(await observer.nextMessage(), {
+    type: "game-state",
+    maxHealth: 1000,
+    health: 1000,
+    phase: "playing",
+  });
+});
+
+test("rejects talk requests from roles other than the talker", async (t) => {
+  const { socketUrl } = await startProjectServer(t);
+  const shooter = await connectRole(socketUrl, "shooter");
+  await shooter.nextMessage();
+  const closed = once(shooter.socket, "close");
+  shooter.socket.send(JSON.stringify({ type: "talk", lineId: 0 }));
+
+  const [code] = await closed;
+  assert.equal(code, 1008);
+});

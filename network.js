@@ -1,3 +1,5 @@
+import { talkerLines } from "./players.js";
+
 function isPose(pose) {
   return Number.isFinite(pose?.position?.x)
     && Number.isFinite(pose?.position?.z)
@@ -19,6 +21,13 @@ function isMonsterPose(pose) {
 const shotDamage = { red: 10, blue: 25, green: 37, purple: 50 };
 const gamePhases = new Set(["playing", "monster-stopped", "monster-escaped"]);
 const roundOutcomes = new Set(["monster-stopped", "monster-escaped"]);
+const punchEffects = {
+  10: { blurMs: 0, shakeMs: 0, flashMs: 0, invertMs: 0 },
+  20: { blurMs: 5000, shakeMs: 0, flashMs: 0, invertMs: 0 },
+  30: { blurMs: 10000, shakeMs: 0, flashMs: 0, invertMs: 0 },
+  40: { blurMs: 20000, shakeMs: 20000, flashMs: 0, invertMs: 0 },
+  50: { blurMs: 30000, shakeMs: 30000, flashMs: 130, invertMs: 30000 },
+};
 
 function isGameState(message) {
   return Number.isInteger(message?.health)
@@ -43,12 +52,46 @@ function isShotFired(message) {
     && Number.isFinite(message.reloadTimeMs);
 }
 
+function isPunchFired(message) {
+  const expectedEffect = punchEffects[message?.damage];
+  return message?.role === "uncontrollable"
+    && Number.isInteger(message.heldMs)
+    && message.heldMs >= 0
+    && message.heldMs <= 60000
+    && expectedEffect !== undefined
+    && message.blurMs === expectedEffect.blurMs
+    && message.shakeMs === expectedEffect.shakeMs
+    && message.flashMs === expectedEffect.flashMs
+    && message.invertMs === expectedEffect.invertMs
+    && Number.isFinite(message.position?.x)
+    && Number.isFinite(message.position?.z);
+}
+
+function isTalkFired(message) {
+  return Number.isInteger(message?.talkId)
+    && Number.isInteger(message.lineId)
+    && message.lineId >= 0
+    && message.lineId < talkerLines.length
+    && Number.isFinite(message.position?.x)
+    && Number.isFinite(message.position?.z)
+    && Number.isFinite(message.durationMs)
+    && message.durationMs > 0
+    && message.durationMs <= 5000
+    && Number.isFinite(message.cooldownMs)
+    && message.cooldownMs >= 0
+    && message.cooldownMs <= 3000;
+}
+
 export function connectPoseSocket(role, {
   onMonsterPose,
   onPlayerPose,
   onGameState = () => {},
   onShotFired = () => {},
   onShotRejected = () => {},
+  onPunchFired = () => {},
+  onPunchResult = () => {},
+  onTalkFired = () => {},
+  onTalkRejected = () => {},
   onRoundOver = () => {},
   onStatus,
 }) {
@@ -122,6 +165,44 @@ export function connectPoseSocket(role, {
         return;
       }
 
+      if (message?.type === "punch-fired") {
+        if (!isPunchFired(message)) {
+          console.warn("Ignoring malformed punch event from WebSocket server.");
+          return;
+        }
+        onPunchFired(message);
+        return;
+      }
+
+      if (message?.type === "punch-result") {
+        if (typeof message.hit !== "boolean" || (message.hit === false && typeof message.reason !== "string")) {
+          console.warn("Ignoring malformed punch result from WebSocket server.");
+          return;
+        }
+        onPunchResult(message);
+        return;
+      }
+
+      if (message?.type === "talk-fired") {
+        if (!isTalkFired(message)) {
+          console.warn("Ignoring malformed talk event from WebSocket server.");
+          return;
+        }
+        onTalkFired(message);
+        return;
+      }
+
+      if (message?.type === "talk-rejected") {
+        if (!["cooldown", "not-ready", "round-over"].includes(message.reason)
+          || !Number.isFinite(message.retryAfterMs)
+          || message.retryAfterMs < 0) {
+          console.warn("Ignoring malformed talk rejection from WebSocket server.");
+          return;
+        }
+        onTalkRejected(message);
+        return;
+      }
+
       if (message?.type === "round-over") {
         if (!roundOutcomes.has(message.outcome)) {
           console.warn("Ignoring malformed round result from WebSocket server.");
@@ -156,6 +237,20 @@ export function connectPoseSocket(role, {
     sendShot() {
       if (role !== "shooter" || socket.readyState !== WebSocket.OPEN) return false;
       socket.send(JSON.stringify({ type: "fire" }));
+      return true;
+    },
+    sendPunch(heldMs) {
+      if (role !== "uncontrollable" || socket.readyState !== WebSocket.OPEN) return false;
+      socket.send(JSON.stringify({ type: "punch", heldMs }));
+      return true;
+    },
+    sendTalk(lineId) {
+      if (role !== "talker"
+        || !Number.isInteger(lineId)
+        || lineId < 0
+        || lineId >= talkerLines.length
+        || socket.readyState !== WebSocket.OPEN) return false;
+      socket.send(JSON.stringify({ type: "talk", lineId }));
       return true;
     },
     close() {

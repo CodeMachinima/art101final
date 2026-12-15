@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { WebSocket, WebSocketServer } from "ws";
+import { talkerLines } from "./players.js";
 
 const port = Number(process.env.PORT ?? 8080);
 const roles = new Set(["monster", "recorder", "uncontrollable", "shooter", "talker"]);
@@ -10,6 +11,11 @@ const receiverRoles = new Set(["recorder", "uncontrollable", "shooter", "talker"
 const maxHealth = 1000;
 const reloadTimeMs = 5000;
 const maxShotRange = 160;
+const punchRange = 1.8;
+const talkDurationMs = 5000;
+const talkCooldownMs = 3000;
+const talkBubbleHeight = 2.8;
+const talkAimTolerance = Math.cos(Math.PI / 18);
 const assets = new Map([
   ["/", ["index.html", "text/html; charset=utf-8"]],
   ["/index.html", ["index.html", "text/html; charset=utf-8"]],
@@ -54,6 +60,16 @@ function getShotType(randomValue) {
   if (randomValue < 0.85) return { color: "blue", damage: 25 };
   if (randomValue < 0.95) return { color: "purple", damage: 50 };
   return { color: "green", damage: 37 };
+}
+
+function getPunchType(heldMs) {
+  if (heldMs >= 60000) {
+    return { damage: 50, blurMs: 30000, shakeMs: 30000, flashMs: 130, invertMs: 30000 };
+  }
+  if (heldMs >= 40000) return { damage: 40, blurMs: 20000, shakeMs: 20000, flashMs: 0, invertMs: 0 };
+  if (heldMs >= 25000) return { damage: 30, blurMs: 10000, shakeMs: 0, flashMs: 0, invertMs: 0 };
+  if (heldMs >= 10000) return { damage: 20, blurMs: 5000, shakeMs: 0, flashMs: 0, invertMs: 0 };
+  return { damage: 10, blurMs: 0, shakeMs: 0, flashMs: 0, invertMs: 0 };
 }
 
 function getShotImpact(shooterPose, monsterPose) {
@@ -106,6 +122,9 @@ export function createProjectServer({ random = Math.random, now = Date.now } = {
   let health = maxHealth;
   let phase = "playing";
   let nextShotId = 1;
+  let nextTalkAt = 0;
+  let nextTalkId = 1;
+  let activeTalk = null;
   const httpServer = createHttpServer(async (request, response) => {
     if (request.method !== "GET" && request.method !== "HEAD") {
       response.writeHead(405, { Allow: "GET, HEAD" });
@@ -218,6 +237,159 @@ export function createProjectServer({ random = Math.random, now = Date.now } = {
     }
   }
 
+  function handlePunch(client, message) {
+    if (!Number.isFinite(message.heldMs) || message.heldMs < 0 || message.heldMs > 60000) {
+      console.warn("Rejected invalid fighter punch charge.");
+      client.close(1008, "Invalid punch charge");
+      return;
+    }
+
+    if (phase !== "playing") {
+      client.send(JSON.stringify({ type: "punch-result", hit: false, reason: "round-over" }));
+      return;
+    }
+
+    const fighterPose = latestPlayerPoses.get("uncontrollable");
+    if (!fighterPose || !latestMonsterPose) {
+      client.send(JSON.stringify({ type: "punch-result", hit: false, reason: "not-ready" }));
+      return;
+    }
+
+    const distance = Math.hypot(
+      fighterPose.position.x - latestMonsterPose.position.x,
+      fighterPose.position.z - latestMonsterPose.position.z,
+    );
+    if (distance > punchRange) {
+      client.send(JSON.stringify({ type: "punch-result", hit: false, reason: "out-of-range" }));
+      return;
+    }
+
+    const punchType = getPunchType(message.heldMs);
+    health = Math.max(0, health - punchType.damage);
+    sendToAll({
+      type: "punch-fired",
+      role: "uncontrollable",
+      heldMs: Math.round(message.heldMs),
+      damage: punchType.damage,
+      blurMs: punchType.blurMs,
+      shakeMs: punchType.shakeMs,
+      flashMs: punchType.flashMs,
+      invertMs: punchType.invertMs,
+      position: { x: latestMonsterPose.position.x, z: latestMonsterPose.position.z },
+    });
+
+    if (health === 0) {
+      endGame("monster-stopped");
+    } else {
+      sendToReceivers(getGameState());
+    }
+  }
+
+  function isLookingAtTalkBubble(monsterPose, speakerPose) {
+    const direction = {
+      x: speakerPose.position.x - monsterPose.position.x,
+      y: talkBubbleHeight - 1.68,
+      z: speakerPose.position.z - monsterPose.position.z,
+    };
+    const distance = Math.hypot(direction.x, direction.y, direction.z);
+    if (distance === 0) return false;
+
+    const cosPitch = Math.cos(monsterPose.pitch);
+    const viewDirection = {
+      x: -Math.sin(monsterPose.yaw) * cosPitch,
+      y: Math.sin(monsterPose.pitch),
+      z: -Math.cos(monsterPose.yaw) * cosPitch,
+    };
+    const dot = (
+      direction.x * viewDirection.x
+      + direction.y * viewDirection.y
+      + direction.z * viewDirection.z
+    ) / distance;
+    return dot >= talkAimTolerance;
+  }
+
+  function checkTalkHit() {
+    if (!activeTalk) return;
+    const currentTime = now();
+    if (currentTime >= activeTalk.endsAt) {
+      activeTalk = null;
+      return;
+    }
+    if (phase !== "playing" || activeTalk.damageApplied || !latestMonsterPose) return;
+
+    const speakerPose = latestPlayerPoses.get("talker") ?? activeTalk.speakerPose;
+    if (!isLookingAtTalkBubble(latestMonsterPose, speakerPose)) return;
+
+    activeTalk.damageApplied = true;
+    health = Math.max(0, health - 10);
+    if (health === 0) {
+      endGame("monster-stopped");
+    } else {
+      sendToReceivers(getGameState());
+    }
+  }
+
+  function rejectTalk(client, reason, retryAfterMs = 0) {
+    client.send(JSON.stringify({ type: "talk-rejected", reason, retryAfterMs }));
+  }
+
+  function handleTalk(client, message) {
+    if (!Number.isInteger(message.lineId) || message.lineId < 0 || message.lineId >= talkerLines.length) {
+      console.warn("Rejected invalid talk line.");
+      client.close(1008, "Invalid talk line");
+      return;
+    }
+
+    if (phase !== "playing") {
+      rejectTalk(client, "round-over");
+      return;
+    }
+
+    const currentTime = now();
+    if (currentTime < nextTalkAt) {
+      rejectTalk(client, "cooldown", nextTalkAt - currentTime);
+      return;
+    }
+
+    const speakerPose = latestPlayerPoses.get("talker");
+    if (!speakerPose) {
+      rejectTalk(client, "not-ready");
+      return;
+    }
+
+    activeTalk = {
+      talkId: nextTalkId,
+      lineId: message.lineId,
+      endsAt: currentTime + talkDurationMs,
+      damageApplied: false,
+      speakerPose,
+    };
+    nextTalkAt = activeTalk.endsAt + talkCooldownMs;
+    sendToAll({
+      type: "talk-fired",
+      talkId: activeTalk.talkId,
+      lineId: activeTalk.lineId,
+      position: { x: speakerPose.position.x, z: speakerPose.position.z },
+      durationMs: talkDurationMs,
+      cooldownMs: talkCooldownMs,
+    });
+    nextTalkId += 1;
+    checkTalkHit();
+  }
+
+  function createActiveTalkMessage() {
+    if (!activeTalk || activeTalk.endsAt <= now()) return null;
+    const speakerPose = latestPlayerPoses.get("talker") ?? activeTalk.speakerPose;
+    return {
+      type: "talk-fired",
+      talkId: activeTalk.talkId,
+      lineId: activeTalk.lineId,
+      position: { x: speakerPose.position.x, z: speakerPose.position.z },
+      durationMs: activeTalk.endsAt - now(),
+      cooldownMs: Math.max(0, nextTalkAt - activeTalk.endsAt),
+    };
+  }
+
   websocketServer.on("connection", (client, request) => {
     const role = new URL(request.url ?? "/", "http://localhost").searchParams.get("role");
     if (!roles.has(role)) {
@@ -237,6 +409,8 @@ export function createProjectServer({ random = Math.random, now = Date.now } = {
         client.send(JSON.stringify(pose));
       }
     }
+    const activeTalkMessage = createActiveTalkMessage();
+    if (activeTalkMessage) client.send(JSON.stringify(activeTalkMessage));
     client.on("message", (rawMessage) => {
       let message;
       try {
@@ -254,6 +428,26 @@ export function createProjectServer({ random = Math.random, now = Date.now } = {
           return;
         }
         handleShot(client);
+        return;
+      }
+
+      if (message?.type === "punch") {
+        if (role !== "uncontrollable") {
+          console.warn(`Rejected punch request from ${role}.`);
+          client.close(1008, "Only the fighter can punch");
+          return;
+        }
+        handlePunch(client, message);
+        return;
+      }
+
+      if (message?.type === "talk") {
+        if (role !== "talker") {
+          console.warn(`Rejected talk request from ${role}.`);
+          client.close(1008, "Only the talker can speak");
+          return;
+        }
+        handleTalk(client, message);
         return;
       }
 
@@ -281,6 +475,7 @@ export function createProjectServer({ random = Math.random, now = Date.now } = {
         if (phase === "playing" && message.position.z <= -130.5) {
           endGame("monster-escaped");
         }
+        checkTalkHit();
         return;
       }
 
@@ -309,6 +504,7 @@ export function createProjectServer({ random = Math.random, now = Date.now } = {
           receiver.send(serializedPose);
         }
       }
+      if (role === "talker") checkTalkHit();
     });
   });
 
