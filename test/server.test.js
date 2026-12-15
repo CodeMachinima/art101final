@@ -110,6 +110,29 @@ test("relays monster and receiver poses, including the latest poses for new clie
   assert.deepEqual(await talker.nextMessage(), stoppedRecordingPose);
 });
 
+test("allows only one connected client per role and releases the role on disconnect", async (t) => {
+  const { socketUrl } = await startProjectServer(t);
+  const roles = ["monster", "recorder", "uncontrollable", "shooter", "talker"];
+
+  for (const role of roles) {
+    const activeClient = await connectRole(socketUrl, role);
+    const duplicateClient = await connectRole(socketUrl, role);
+    const duplicateClosed = once(duplicateClient.socket, "close");
+
+    assert.deepEqual(await duplicateClient.nextMessage(), { type: "role-taken", role });
+    const [code] = await duplicateClosed;
+    assert.equal(code, 1008);
+
+    const activeClosed = once(activeClient.socket, "close");
+    activeClient.socket.close();
+    await activeClosed;
+  }
+
+  const availableClient = await connectRole(socketUrl, "recorder");
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(availableClient.socket.readyState, WebSocket.OPEN);
+});
+
 test("rejects receiver clients publishing monster poses", async (t) => {
   const { socketUrl } = await startProjectServer(t);
   const receiver = await connectRole(socketUrl, "shooter");

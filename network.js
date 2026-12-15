@@ -156,6 +156,16 @@ export function connectPoseSocket(role, {
         return;
       }
 
+      if (message?.type === "role-taken") {
+        if (message.role !== role) {
+          console.warn("Ignoring malformed role-taken message from WebSocket server.");
+          return;
+        }
+        stopped = true;
+        onStatus("role-taken");
+        return;
+      }
+
       if (message?.type === "monster-pose") {
         if (!isMonsterPose(message)) {
           console.warn("Ignoring malformed monster pose from WebSocket server.");
@@ -288,7 +298,9 @@ export function connectPoseSocket(role, {
       }
     });
 
-    socket.addEventListener("error", () => onStatus("error"));
+    socket.addEventListener("error", () => {
+      if (!stopped) onStatus("error");
+    });
     socket.addEventListener("close", () => {
       if (stopped) return;
       onStatus("offline");

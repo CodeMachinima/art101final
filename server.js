@@ -572,8 +572,19 @@ export function createProjectServer({
       return;
     }
 
-    client.role = role;
     client.on("error", (error) => console.error(`WebSocket client error (${role}):`, error));
+    const roleAlreadyConnected = [...websocketServer.clients].some((connectedClient) => (
+      connectedClient !== client
+      && connectedClient.role === role
+      && connectedClient.readyState === WebSocket.OPEN
+    ));
+    if (roleAlreadyConnected) {
+      client.send(JSON.stringify({ type: "role-taken", role }));
+      client.close(1008, "Role already taken");
+      return;
+    }
+
+    client.role = role;
     client.on("close", () => {
       if (!startInLobby) return;
       if (getConnectedRoles().size === 0) {

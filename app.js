@@ -519,6 +519,7 @@ const poseConnection = connectPoseSocket("monster", {
     const messages = {
       connecting: "Connecting to WebSocket…",
       connected: "WebSocket connected",
+      "role-taken": "This role is already taken. Return to role selection.",
       error: "WebSocket error",
       offline: "WebSocket offline · reconnecting",
     };
