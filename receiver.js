@@ -943,10 +943,32 @@ camera.position.set(player.x, 1.68, player.z);
 camera.rotation.set(player.pitch, player.yaw, 0);
 let hasRemoteMonsterPose = false;
 const monsterPoseBuffer = [];
-const monsterInterpolationDelayMs = 50;
+const minimumMonsterInterpolationDelayMs = 50;
+const maximumMonsterInterpolationDelayMs = 150;
+let monsterInterpolationDelayMs = minimumMonsterInterpolationDelayMs;
+let lastMonsterRenderAt = null;
 
 function updateRemoteMonsterPose(now) {
   if (monsterPoseBuffer.length === 0) return;
+
+  const latestPose = monsterPoseBuffer.at(-1);
+  const elapsedMs = lastMonsterRenderAt === null
+    ? 0
+    : Math.min(now - lastMonsterRenderAt, 100);
+  lastMonsterRenderAt = now;
+  const requiredDelay = THREE.MathUtils.clamp(
+    now - latestPose.receivedAt + 16,
+    minimumMonsterInterpolationDelayMs,
+    maximumMonsterInterpolationDelayMs,
+  );
+  if (requiredDelay > monsterInterpolationDelayMs) {
+    monsterInterpolationDelayMs = requiredDelay;
+  } else {
+    monsterInterpolationDelayMs = Math.max(
+      minimumMonsterInterpolationDelayMs,
+      monsterInterpolationDelayMs - elapsedMs * 0.2,
+    );
+  }
 
   const renderTime = now - monsterInterpolationDelayMs;
   while (monsterPoseBuffer.length > 2 && monsterPoseBuffer[1].receivedAt <= renderTime) {
