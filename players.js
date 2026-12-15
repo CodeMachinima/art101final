@@ -43,23 +43,23 @@ export const playerRoles = Object.freeze({
 export const talkerLines = Object.freeze([
   Object.freeze({
     space: "I will not let the people hurt you.",
-    hallway: "The people are counting on us. You won't get past.",
+    hallway: "The people will never love you, not even your parents.",
   }),
   Object.freeze({
     space: "Let's stop him, guys!",
-    hallway: "Look at this challenger!",
+    hallway: "Look at this fucking loser!",
   }),
   Object.freeze({
     space: "Do not touch Earth.",
-    hallway: "Stay away from Earth!",
+    hallway: "Everyone hates you, die!",
   }),
   Object.freeze({
     space: "We got this, guys!",
-    hallway: "You won't get past us.",
+    hallway: "Just give up, your life is not worth it anymore.",
   }),
   Object.freeze({
     space: "We must protect the people.",
-    hallway: "You can't get past us.",
+    hallway: "Just end it all man, like, what are you?",
   }),
 ]);
 
