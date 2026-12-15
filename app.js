@@ -335,6 +335,9 @@ const readinessRoles = [["monster", "The Monster"], ...Object.entries(playerRole
 function updateLobbyScreen(state) {
   gamePhase = state.phase;
   const connectedRoles = new Set(state.connectedRoles);
+  players.forEach((character, role) => {
+    character.visible = connectedRoles.has(role);
+  });
   roleReadiness.replaceChildren(...readinessRoles.map(([role, name]) => {
     const item = document.createElement("li");
     const isReady = connectedRoles.has(role);
@@ -344,14 +347,14 @@ function updateLobbyScreen(state) {
     label.textContent = name;
     const status = document.createElement("span");
     status.className = "readiness-state";
-    status.textContent = isReady ? "READY" : "WAITING";
+    status.textContent = isReady ? "READY" : "OPTIONAL";
     item.append(label, status);
     return item;
   }));
   startGameButton.disabled = !state.canStart;
   lobbyMessage.textContent = state.canStart
-    ? "Everyone is ready. The Monster can start the game."
-    : "Waiting for all five roles to connect. Only the Monster can start.";
+    ? "The Monster can start now. Other roles are optional."
+    : "Waiting for The Monster to connect. Other roles are optional.";
 
   if (state.phase === "lobby") {
     readyScreen.hidden = false;
@@ -439,7 +442,7 @@ const poseConnection = connectPoseSocket("monster", {
   onGameReset: resetToLobby,
   onStartRejected(rejection) {
     lobbyMessage.textContent = rejection.reason === "not-ready"
-      ? "Every role must connect before the Monster can start."
+      ? "The Monster must be connected before the game can start."
       : "The game has already started.";
     startGameButton.disabled = true;
   },

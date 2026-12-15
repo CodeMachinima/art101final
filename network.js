@@ -1,6 +1,7 @@
 import { playerRoles, talkerLines } from "./players.js";
 
 const validRoles = new Set(["monster", ...Object.keys(playerRoles)]);
+const requiredRoles = new Set(["monster"]);
 
 function isPose(pose) {
   return Number.isFinite(pose?.position?.x)
@@ -47,13 +48,12 @@ function isLobbyState(message) {
     || typeof message.canStart !== "boolean") return false;
 
   const connectedRoles = new Set(message.connectedRoles);
-  const requiredRoles = new Set(message.requiredRoles);
   const expectedCanStart = message.phase === "lobby"
-    && [...validRoles].every((role) => connectedRoles.has(role));
+    && [...requiredRoles].every((role) => connectedRoles.has(role));
   return connectedRoles.size === message.connectedRoles.length
     && [...connectedRoles].every((role) => validRoles.has(role))
-    && requiredRoles.size === validRoles.size
-    && [...validRoles].every((role) => requiredRoles.has(role))
+    && message.requiredRoles.length === requiredRoles.size
+    && [...requiredRoles].every((role) => message.requiredRoles.includes(role))
     && message.canStart === expectedCanStart;
 }
 

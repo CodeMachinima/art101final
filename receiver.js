@@ -636,6 +636,10 @@ const keys = new Set();
 function updateLobbyScreen(state) {
   gamePhase = state.phase;
   const connectedRoles = new Set(state.connectedRoles);
+  astronauts.forEach((astronaut, role) => {
+    astronaut.visible = role !== selectedRoleKey && connectedRoles.has(role);
+  });
+  monster.visible = connectedRoles.has("monster");
   roleReadiness.replaceChildren(...readinessRoles.map(([role, name]) => {
     const item = document.createElement("li");
     const isReady = connectedRoles.has(role);
@@ -645,13 +649,13 @@ function updateLobbyScreen(state) {
     label.textContent = name;
     const status = document.createElement("span");
     status.className = "readiness-state";
-    status.textContent = isReady ? "READY" : "WAITING";
+    status.textContent = isReady ? "READY" : "OPTIONAL";
     item.append(label, status);
     return item;
   }));
   lobbyMessage.textContent = state.canStart
-    ? "All five roles are connected. Waiting for The Monster to start."
-    : "Waiting for all five roles to connect. Only the Monster can start.";
+    ? "The Monster can start now. Other roles are optional."
+    : "Waiting for The Monster to connect. Other roles are optional.";
 
   if (state.phase === "lobby") {
     window.clearTimeout(introTimer);
@@ -955,7 +959,7 @@ const poseConnection = connectPoseSocket(selectedRoleKey, {
   onGameReset: resetToLobby,
   onStartRejected(rejection) {
     lobbyMessage.textContent = rejection.reason === "not-ready"
-      ? "Every role must connect before the Monster can start."
+      ? "The Monster must be connected before the game can start."
       : "The game has already started.";
   },
   onGameState(state) {

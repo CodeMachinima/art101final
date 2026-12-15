@@ -8,6 +8,7 @@ import { recorderGaze, talkerLines } from "./players.js";
 const port = Number(process.env.PORT ?? 8080);
 const roles = new Set(["monster", "recorder", "uncontrollable", "shooter", "talker"]);
 const roleList = [...roles];
+const requiredRoleList = ["monster"];
 const receiverRoles = new Set(["recorder", "uncontrollable", "shooter", "talker"]);
 const maxHealth = 1000;
 const reloadTimeMs = 5000;
@@ -205,9 +206,9 @@ export function createProjectServer({
     );
   }
 
-  function hasAllRolesConnected() {
+  function hasRequiredRolesConnected() {
     const connectedRoles = getConnectedRoles();
-    return roleList.every((role) => connectedRoles.has(role));
+    return requiredRoleList.every((role) => connectedRoles.has(role));
   }
 
   function sendLobbyState() {
@@ -217,8 +218,8 @@ export function createProjectServer({
       type: "lobby-state",
       phase,
       connectedRoles,
-      requiredRoles: roleList,
-      canStart: phase === "lobby" && roleList.every((role) => connectedRoles.includes(role)),
+      requiredRoles: requiredRoleList,
+      canStart: phase === "lobby" && requiredRoleList.every((role) => connectedRoles.includes(role)),
     });
   }
 
@@ -231,7 +232,7 @@ export function createProjectServer({
       rejectStart(client, "already-started");
       return;
     }
-    if (!hasAllRolesConnected()) {
+    if (!hasRequiredRolesConnected()) {
       sendLobbyState();
       rejectStart(client, "not-ready");
       return;
@@ -247,7 +248,8 @@ export function createProjectServer({
     if (phase !== "intro") return;
     introFinishedRoles.add(client.role);
     const connectedRoles = getConnectedRoles();
-    const allReady = roleList.every((role) => connectedRoles.has(role) && introFinishedRoles.has(role));
+    const allReady = requiredRoleList.every((role) => connectedRoles.has(role))
+      && [...connectedRoles].every((role) => introFinishedRoles.has(role));
     if (!allReady) return;
 
     phase = "playing";
@@ -568,7 +570,7 @@ export function createProjectServer({
     client.on("error", (error) => console.error(`WebSocket client error (${role}):`, error));
     client.on("close", () => {
       if (!startInLobby) return;
-      if (phase === "intro" && !getConnectedRoles().has(role)) {
+      if (phase === "intro" && role === "monster" && !getConnectedRoles().has(role)) {
         phase = "lobby";
         introFinishedRoles.clear();
         sendToAll({ type: "game-reset" });
