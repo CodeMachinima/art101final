@@ -82,9 +82,9 @@ export const endingSequences = Object.freeze({
     "Did he really want to hurt Earth?",
   ]),
   monster: Object.freeze([
-    "You had been carrying more than anyone knew.",
-    "Someone finally heard what you were trying to say.",
-    "You didn't have to carry it alone.",
-    "There was still a way forward.",
+    "You couldn’t take this pain anymore.",
+    "When you got home, you quietly went into the bathroom.",
+    "Before you commit, you utter your final words.",
+    "Every Second, Every Minute, Every Hour, Every Day, It Never Ends.",
   ]),
 });
