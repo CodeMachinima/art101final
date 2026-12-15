@@ -942,6 +942,38 @@ const player = {
 camera.position.set(player.x, 1.68, player.z);
 camera.rotation.set(player.pitch, player.yaw, 0);
 let hasRemoteMonsterPose = false;
+const monsterPoseBuffer = [];
+const monsterInterpolationDelayMs = 50;
+
+function updateRemoteMonsterPose(now) {
+  if (monsterPoseBuffer.length === 0) return;
+
+  const renderTime = now - monsterInterpolationDelayMs;
+  while (monsterPoseBuffer.length > 2 && monsterPoseBuffer[1].receivedAt <= renderTime) {
+    monsterPoseBuffer.shift();
+  }
+
+  const from = monsterPoseBuffer[0];
+  const to = monsterPoseBuffer[1] ?? from;
+  const span = to.receivedAt - from.receivedAt;
+  const progress = span > 0
+    ? THREE.MathUtils.clamp((renderTime - from.receivedAt) / span, 0, 1)
+    : 1;
+  const yawDelta = Math.atan2(
+    Math.sin(to.yaw - from.yaw),
+    Math.cos(to.yaw - from.yaw),
+  );
+
+  monster.position.set(
+    THREE.MathUtils.lerp(from.position.x, to.position.x, progress),
+    0,
+    THREE.MathUtils.lerp(from.position.z, to.position.z, progress),
+  );
+  monster.rotation.y = from.yaw + yawDelta * progress;
+  monster.userData.head.rotation.x = THREE.MathUtils.lerp(from.pitch, to.pitch, progress);
+  monster.userData.isMoving = progress < 0.5 ? from.moving : to.moving;
+}
+
 const poseConnection = connectPoseSocket(selectedRoleKey, {
   onLobbyState(state) {
     updateLobbyScreen(state);
@@ -979,10 +1011,8 @@ const poseConnection = connectPoseSocket(selectedRoleKey, {
   },
   onMonsterPose(pose) {
     hasRemoteMonsterPose = true;
-    monster.position.set(pose.position.x, 0, pose.position.z);
-    monster.rotation.y = pose.yaw;
-    monster.userData.head.rotation.x = pose.pitch;
-    monster.userData.isMoving = pose.moving;
+    monsterPoseBuffer.push({ ...pose, receivedAt: performance.now() });
+    if (monsterPoseBuffer.length > 10) monsterPoseBuffer.shift();
   },
   onPlayerPose(pose) {
     if (pose.role === selectedRoleKey) return;
@@ -1190,6 +1220,8 @@ function animate() {
   if (!hasRemoteMonsterPose) {
     monster.position.z = 6 + Math.min(time * movementSpeeds.monster, 3);
     monster.userData.isMoving = true;
+  } else {
+    updateRemoteMonsterPose(performance.now());
   }
   monsterLight.position.set(monster.position.x, 2.3, monster.position.z);
   astronauts.forEach((astronaut) => animateWalking(astronaut, delta));

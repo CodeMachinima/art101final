@@ -696,7 +696,7 @@ function animate() {
     }
   }
 
-  if (gamePhase === "playing" && time - lastPoseSentAt >= 0.05) {
+  if (gamePhase === "playing" && time - lastPoseSentAt >= 1 / 30) {
     poseConnection.sendMonsterPose({
       position: { x: player.x, z: player.z },
       yaw: player.yaw + yawShake,
