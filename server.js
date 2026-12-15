@@ -278,6 +278,23 @@ export function createProjectServer({
     sendLobbyState();
   }
 
+  function resetGame() {
+    latestMonsterPose = null;
+    latestMonsterPoseAt = null;
+    latestPlayerPoses.clear();
+    latestRecorderPoseAt = null;
+    resetRecorderStare();
+    lastShotAtByRole.clear();
+    lastPunchAtByRole.clear();
+    introFinishedRoles.clear();
+    health = maxHealth;
+    phase = "lobby";
+    nextShotId = 1;
+    nextTalkAt = 0;
+    nextTalkId = 1;
+    activeTalk = null;
+  }
+
   function handleShot(client) {
     const currentTime = now();
     const lastShotAt = lastShotAtByRole.get(client.role);
@@ -570,7 +587,9 @@ export function createProjectServer({
     client.on("error", (error) => console.error(`WebSocket client error (${role}):`, error));
     client.on("close", () => {
       if (!startInLobby) return;
-      if (phase === "intro" && role === "monster" && !getConnectedRoles().has(role)) {
+      if (getConnectedRoles().size === 0) {
+        resetGame();
+      } else if (phase === "intro" && role === "monster" && !getConnectedRoles().has(role)) {
         phase = "lobby";
         introFinishedRoles.clear();
         sendToAll({ type: "game-reset" });

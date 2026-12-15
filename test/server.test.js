@@ -820,6 +820,57 @@ test("the Monster can start with only the required role connected", async (t) =>
   });
 });
 
+test("a fresh lobby is available after every role disconnects", async (t) => {
+  const { socketUrl } = await startProjectServer(t, {
+    startInLobby: true,
+    introLineDurationMs: 1,
+  });
+  const monster = await connectRole(socketUrl, "monster");
+  await monster.nextMessage();
+
+  monster.socket.send(JSON.stringify({ type: "start-game" }));
+  assert.equal((await monster.nextMessage()).phase, "intro");
+  await monster.nextMessage();
+  monster.socket.send(JSON.stringify({ type: "intro-finished" }));
+  await monster.nextMessage();
+  assert.equal((await monster.nextMessage()).phase, "playing");
+
+  const closed = once(monster.socket, "close");
+  monster.socket.close();
+  await closed;
+
+  const recorder = await connectRole(socketUrl, "recorder");
+  assert.deepEqual(await recorder.nextMessage(), {
+    type: "game-state",
+    maxHealth: 1000,
+    health: 1000,
+    phase: "lobby",
+  });
+  assert.deepEqual(await recorder.nextMessage(), {
+    type: "lobby-state",
+    phase: "lobby",
+    connectedRoles: ["recorder"],
+    requiredRoles: ["monster"],
+    canStart: false,
+  });
+
+  const reconnectedMonster = await connectRole(socketUrl, "monster");
+  assert.deepEqual(await reconnectedMonster.nextMessage(), {
+    type: "lobby-state",
+    phase: "lobby",
+    connectedRoles: ["recorder", "monster"],
+    requiredRoles: ["monster"],
+    canStart: true,
+  });
+  assert.deepEqual(await recorder.nextMessage(), {
+    type: "lobby-state",
+    phase: "lobby",
+    connectedRoles: ["recorder", "monster"],
+    requiredRoles: ["monster"],
+    canStart: true,
+  });
+});
+
 test("receiver roles still cannot start the game by themselves", async (t) => {
   const { socketUrl } = await startProjectServer(t, { startInLobby: true });
   const recorder = await connectRole(socketUrl, "recorder");
