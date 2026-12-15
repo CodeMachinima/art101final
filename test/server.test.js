@@ -646,8 +646,14 @@ test("talk bubbles damage the monster once when its view is aimed at the bubble"
   assert.deepEqual(await talker.nextMessage(), speech);
   assert.deepEqual(await monster.nextMessage(), speech);
 
-  currentTime = 5999;
-  const aimedPose = { ...monsterPose, pitch: Math.atan2(1.12, 6) };
+  currentTime = 1100;
+  monster.socket.send(JSON.stringify(monsterPose));
+  assert.deepEqual(await talker.nextMessage(), monsterPose);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.deepEqual(talker.messages, []);
+
+  currentTime = 1200;
+  const aimedPose = { ...monsterPose, pitch: Math.atan2(1.52, 6) };
   monster.socket.send(JSON.stringify(aimedPose));
   assert.deepEqual(await talker.nextMessage(), aimedPose);
   assert.deepEqual(await talker.nextMessage(), {
