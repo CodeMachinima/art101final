@@ -285,7 +285,6 @@ function addAstronaut(x, z, suitColor, isSelected) {
 function addMonster() {
   const group = new THREE.Group();
   group.position.set(0, 0, 6);
-  group.rotation.y = Math.PI;
   group.scale.setScalar(1.4);
   scene.add(group);
   const limbs = { arms: [], legs: [] };
@@ -399,7 +398,7 @@ const poseConnection = connectPoseSocket(selectedRoleKey, {
   onMonsterPose(pose) {
     hasRemoteMonsterPose = true;
     monster.position.set(pose.position.x, 0, pose.position.z);
-    monster.rotation.y = pose.yaw + Math.PI;
+    monster.rotation.y = pose.yaw;
     monster.userData.head.rotation.x = pose.pitch;
     monster.userData.isMoving = pose.moving;
   },
