@@ -15,6 +15,22 @@
       <div class="round-outcome" id="round-outcome" hidden role="status" aria-live="assertive"></div>
       <div class="impact-flash" id="impact-flash" hidden aria-hidden="true"></div>
       <div class="speech-bubble hallway-speech-bubble" id="speech-bubble" hidden role="status" aria-live="polite"></div>
+      <section class="lobby-screen" id="ready-screen" aria-labelledby="ready-title">
+        <div class="lobby-card">
+          <a class="lobby-back" href="./index.html">Change role</a>
+          <h1 id="ready-title">GET READY</h1>
+          <p class="lobby-role">You are The Monster.</p>
+          <p id="lobby-message">Waiting for the other roles to join. Only the Monster can start.</p>
+          <ul class="role-readiness" id="role-readiness"></ul>
+          <button class="start-game-button" id="start-game" type="button" disabled>START GAME</button>
+        </div>
+      </section>
+      <section class="intro-screen" id="intro-screen" hidden aria-live="assertive">
+        <p id="intro-line"></p>
+      </section>
+      <section class="ending-screen" id="ending-screen" hidden role="status" aria-live="assertive" aria-atomic="true">
+        <p id="ending-line"></p>
+      </section>
     </main>
     <script type="module" src="./app.js"></script>
   </body>

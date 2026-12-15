@@ -1,14 +1,30 @@
 import * as THREE from "https://esm.sh/three@0.170.0";
 import { connectPoseSocket } from "./network.js";
-import { playerRoles, talkerLines } from "./players.js";
+import {
+  introSequences,
+  endingSequences,
+  movementSpeeds,
+  playerRoles,
+  recorderGaze,
+  talkerLines,
+} from "./players.js";
 
 const mount = document.querySelector("#scene");
 const connectionStatus = document.querySelector("#connection-status");
 const roundOutcome = document.querySelector("#round-outcome");
 const impactFlash = document.querySelector("#impact-flash");
 const speechBubble = document.querySelector("#speech-bubble");
+const readyScreen = document.querySelector("#ready-screen");
+const lobbyMessage = document.querySelector("#lobby-message");
+const roleReadiness = document.querySelector("#role-readiness");
+const startGameButton = document.querySelector("#start-game");
+const introScreen = document.querySelector("#intro-screen");
+const introLine = document.querySelector("#intro-line");
+const endingScreen = document.querySelector("#ending-screen");
+const endingLine = document.querySelector("#ending-line");
 
 const scene = new THREE.Scene();
+const spitballTubeY = 1.86;
 scene.background = new THREE.Color(0xbcbcbc);
 scene.fog = new THREE.FogExp2(0xd0d0d0, 0.004);
 
@@ -228,7 +244,7 @@ function addPlaceholderPerson(x, z, color, isRecorder, isShooter, isFighter) {
     const tubeMaterial = new THREE.MeshStandardMaterial({ color: 0xddd2bb, roughness: 0.88 });
     const tubeRingMaterial = new THREE.MeshStandardMaterial({ color: 0x736c5f, roughness: 0.76 });
     const tube = new THREE.Group();
-    tube.position.set(0, 2.03, -0.2);
+    tube.position.set(0, spitballTubeY, -0.2);
     group.add(tube);
 
     const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.07, 0.28, 10), tubeMaterial);
@@ -292,9 +308,11 @@ const players = addPlaceholders();
 
 const player = { x: 0, z: 6, yaw: 0, pitch: 0 };
 const keys = new Set();
-const movementSpeed = 0.82;
+const movementSpeed = movementSpeeds.monster;
 let currentMovementSpeed = movementSpeed;
+let recorderStareStartedAt = null;
 const exitZ = -132;
+let gamePhase = "lobby";
 let isRoundOver = false;
 let blurUntil = 0;
 let cameraShakeUntil = 0;
@@ -302,14 +320,129 @@ let invertControlsUntil = 0;
 let impactFlashStartedAt = 0;
 let impactFlashUntil = 0;
 const spitballs = [];
-const spitballColors = {
-  red: { color: 0xff3348, radius: 0.035 },
-  blue: { color: 0x39aaff, radius: 0.06 },
-  green: { color: 0x62f28a, radius: 0.09 },
-  purple: { color: 0xc36aff, radius: 0.13 },
+const spitballRadii = {
+  red: 0.035,
+  blue: 0.06,
+  green: 0.09,
+  purple: 0.13,
 };
 let activeSpeech = null;
+let introTimer = 0;
+let endingTimer = 0;
+let endingStarted = false;
+const readinessRoles = [["monster", "The Monster"], ...Object.entries(playerRoles).map(([role, playerRole]) => [role, playerRole.name])];
+
+function updateLobbyScreen(state) {
+  gamePhase = state.phase;
+  const connectedRoles = new Set(state.connectedRoles);
+  roleReadiness.replaceChildren(...readinessRoles.map(([role, name]) => {
+    const item = document.createElement("li");
+    const isReady = connectedRoles.has(role);
+    item.dataset.ready = String(isReady);
+    item.dataset.current = String(role === "monster");
+    const label = document.createElement("span");
+    label.textContent = name;
+    const status = document.createElement("span");
+    status.className = "readiness-state";
+    status.textContent = isReady ? "READY" : "WAITING";
+    item.append(label, status);
+    return item;
+  }));
+  startGameButton.disabled = !state.canStart;
+  lobbyMessage.textContent = state.canStart
+    ? "Everyone is ready. The Monster can start the game."
+    : "Waiting for all five roles to connect. Only the Monster can start.";
+
+  if (state.phase === "lobby") {
+    readyScreen.hidden = false;
+  } else if (state.phase === "playing" || state.phase === "monster-stopped" || state.phase === "monster-escaped") {
+    readyScreen.hidden = true;
+    introScreen.hidden = true;
+  }
+}
+
+function playIntro({ lineDurationMs }) {
+  window.clearTimeout(introTimer);
+  gamePhase = "intro";
+  isRoundOver = false;
+  keys.clear();
+  readyScreen.hidden = true;
+  introScreen.hidden = false;
+  const lines = introSequences.monster;
+  let index = 0;
+
+  function showNextLine() {
+    if (index >= lines.length) {
+      introLine.textContent = "";
+      if (!poseConnection.sendIntroFinished()) introLine.textContent = "Waiting for connection…";
+      return;
+    }
+    introLine.textContent = lines[index];
+    index += 1;
+    introTimer = window.setTimeout(showNextLine, lineDurationMs);
+  }
+
+  showNextLine();
+}
+
+function resetToLobby() {
+  window.clearTimeout(introTimer);
+  window.clearTimeout(endingTimer);
+  endingStarted = false;
+  gamePhase = "lobby";
+  isRoundOver = false;
+  keys.clear();
+  roundOutcome.hidden = true;
+  introScreen.hidden = true;
+  endingScreen.hidden = true;
+  endingScreen.classList.remove("is-visible");
+  readyScreen.hidden = false;
+}
+
+function playEndingSequence(lines) {
+  if (endingStarted) return;
+  endingStarted = true;
+  window.clearTimeout(introTimer);
+  gamePhase = "monster-stopped";
+  isRoundOver = true;
+  keys.clear();
+  dragging = false;
+  previousPointer = null;
+  roundOutcome.hidden = true;
+  readyScreen.hidden = true;
+  introScreen.hidden = true;
+  endingScreen.hidden = false;
+  window.requestAnimationFrame(() => endingScreen.classList.add("is-visible"));
+
+  let index = 0;
+  function showNextLine() {
+    endingLine.textContent = lines[index];
+    index += 1;
+    if (index < lines.length) endingTimer = window.setTimeout(showNextLine, 2500);
+  }
+  showNextLine();
+}
+
 const poseConnection = connectPoseSocket("monster", {
+  onLobbyState(state) {
+    updateLobbyScreen(state);
+  },
+  onIntroStart: playIntro,
+  onGameStarted() {
+    window.clearTimeout(introTimer);
+    gamePhase = "playing";
+    isRoundOver = false;
+    keys.clear();
+    introScreen.hidden = true;
+    readyScreen.hidden = true;
+  },
+  onGameReset: resetToLobby,
+  onStartRejected(rejection) {
+    lobbyMessage.textContent = rejection.reason === "not-ready"
+      ? "Every role must connect before the Monster can start."
+      : "The game has already started.";
+    startGameButton.disabled = true;
+  },
   onMonsterPose: () => {},
   onPlayerPose(pose) {
     const playerCharacter = players.get(pose.role);
@@ -325,18 +458,16 @@ const poseConnection = connectPoseSocket("monster", {
   },
   onShotFired(shot) {
     const shooter = players.get("shooter");
-    const ballStyle = spitballColors[shot.color];
-    if (!shooter || !ballStyle) return;
+    const ballRadius = spitballRadii[shot.color];
+    if (!shooter || ballRadius === undefined) return;
 
     shooter.updateMatrixWorld(true);
-    const start = shooter.localToWorld(new THREE.Vector3(0, 2.03, -0.48));
+    const start = shooter.localToWorld(new THREE.Vector3(0, spitballTubeY, -0.48));
     const end = new THREE.Vector3(shot.impact.x, shot.impact.y, shot.impact.z);
     const ball = new THREE.Mesh(
-      new THREE.SphereGeometry(ballStyle.radius, 10, 8),
+      new THREE.SphereGeometry(ballRadius, 10, 8),
       new THREE.MeshStandardMaterial({
-        color: ballStyle.color,
-        emissive: ballStyle.color,
-        emissiveIntensity: 0.35,
+        color: 0xd8d2c2,
         roughness: 0.9,
       }),
     );
@@ -371,6 +502,11 @@ const poseConnection = connectPoseSocket("monster", {
     };
   },
   onRoundOver(result) {
+    if (result.outcome === "monster-stopped") {
+      playEndingSequence(endingSequences.monster);
+      return;
+    }
+    gamePhase = result.outcome;
     isRoundOver = true;
     keys.clear();
     roundOutcome.hidden = false;
@@ -387,6 +523,11 @@ const poseConnection = connectPoseSocket("monster", {
     };
     connectionStatus.textContent = messages[status] ?? status;
   },
+});
+startGameButton.addEventListener("click", () => {
+  if (!poseConnection.sendStartGame()) {
+    lobbyMessage.textContent = "Waiting for the WebSocket connection.";
+  }
 });
 let dragging = false;
 let previousPointer = null;
@@ -419,6 +560,15 @@ function isLookingAtRecordingPhone() {
   if (recorderCameraTarget.lengthSq() > 26 * 26) return false;
   camera.getWorldDirection(monsterLookDirection);
   return recorderCameraTarget.normalize().dot(monsterLookDirection) >= Math.cos(THREE.MathUtils.degToRad(18));
+}
+
+function isSlowedByRecorder(currentTime) {
+  if (!isLookingAtRecordingPhone()) {
+    recorderStareStartedAt = null;
+    return false;
+  }
+  recorderStareStartedAt ??= currentTime;
+  return currentTime - recorderStareStartedAt >= recorderGaze.durationMs;
 }
 
 function updateSpeechBubble() {
@@ -466,6 +616,7 @@ document.addEventListener("pointermove", (event) => {
 });
 
 document.addEventListener("keydown", (event) => {
+  if (gamePhase !== "playing") return;
   const key = event.key.toLowerCase();
   if (["w", "a", "s", "d", "arrowup", "arrowdown", "arrowleft", "arrowright"].includes(key)) {
     event.preventDefault();
@@ -496,9 +647,11 @@ function animate() {
   forward /= length;
   strafe /= length;
 
-  const targetSpeed = movementSpeed * (isLookingAtRecordingPhone() ? 0.65 : 1);
+  const targetSpeed = movementSpeed * (
+    isSlowedByRecorder(effectTime) ? movementSpeeds.recorderSlowdown : 1
+  );
   currentMovementSpeed = THREE.MathUtils.damp(currentMovementSpeed, targetSpeed, 5, delta);
-  const step = isRoundOver ? 0 : currentMovementSpeed * delta;
+  const step = gamePhase !== "playing" || isRoundOver ? 0 : currentMovementSpeed * delta;
   player.x += (Math.cos(player.yaw) * strafe - Math.sin(player.yaw) * forward) * step;
   player.z += (-Math.sin(player.yaw) * strafe - Math.cos(player.yaw) * forward) * step;
   player.x = THREE.MathUtils.clamp(player.x, -4.85, 4.85);
@@ -540,7 +693,7 @@ function animate() {
     }
   }
 
-  if (time - lastPoseSentAt >= 0.05) {
+  if (gamePhase === "playing" && time - lastPoseSentAt >= 0.05) {
     poseConnection.sendMonsterPose({
       position: { x: player.x, z: player.z },
       yaw: player.yaw + yawShake,

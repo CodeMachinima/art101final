@@ -1,4 +1,6 @@
-import { talkerLines } from "./players.js";
+import { playerRoles, talkerLines } from "./players.js";
+
+const validRoles = new Set(["monster", ...Object.keys(playerRoles)]);
 
 function isPose(pose) {
   return Number.isFinite(pose?.position?.x)
@@ -19,7 +21,8 @@ function isMonsterPose(pose) {
 }
 
 const shotDamage = { red: 10, blue: 25, green: 37, purple: 50 };
-const gamePhases = new Set(["playing", "monster-stopped", "monster-escaped"]);
+const gamePhases = new Set(["lobby", "intro", "playing", "monster-stopped", "monster-escaped"]);
+const lobbyPhases = new Set(["lobby", "intro", "playing", "monster-stopped", "monster-escaped"]);
 const roundOutcomes = new Set(["monster-stopped", "monster-escaped"]);
 const punchEffects = {
   10: { blurMs: 0, shakeMs: 0, flashMs: 0, invertMs: 0 },
@@ -35,6 +38,30 @@ function isGameState(message) {
     && message.health >= 0
     && message.health <= message.maxHealth
     && gamePhases.has(message.phase);
+}
+
+function isLobbyState(message) {
+  if (!lobbyPhases.has(message?.phase)
+    || !Array.isArray(message.connectedRoles)
+    || !Array.isArray(message.requiredRoles)
+    || typeof message.canStart !== "boolean") return false;
+
+  const connectedRoles = new Set(message.connectedRoles);
+  const requiredRoles = new Set(message.requiredRoles);
+  const expectedCanStart = message.phase === "lobby"
+    && [...validRoles].every((role) => connectedRoles.has(role));
+  return connectedRoles.size === message.connectedRoles.length
+    && [...connectedRoles].every((role) => validRoles.has(role))
+    && requiredRoles.size === validRoles.size
+    && [...validRoles].every((role) => requiredRoles.has(role))
+    && message.canStart === expectedCanStart;
+}
+
+function isIntroStart(message) {
+  return Number.isInteger(message?.lineDurationMs)
+    && message.lineDurationMs > 0
+    && message.lineDurationMs <= 10000
+    && message.lineCount === 3;
 }
 
 function isShotFired(message) {
@@ -63,6 +90,7 @@ function isPunchFired(message) {
     && message.shakeMs === expectedEffect.shakeMs
     && message.flashMs === expectedEffect.flashMs
     && message.invertMs === expectedEffect.invertMs
+    && message.reloadTimeMs === 5000
     && Number.isFinite(message.position?.x)
     && Number.isFinite(message.position?.z);
 }
@@ -86,6 +114,11 @@ export function connectPoseSocket(role, {
   onMonsterPose,
   onPlayerPose,
   onGameState = () => {},
+  onLobbyState = () => {},
+  onIntroStart = () => {},
+  onGameStarted = () => {},
+  onGameReset = () => {},
+  onStartRejected = () => {},
   onShotFired = () => {},
   onShotRejected = () => {},
   onPunchFired = () => {},
@@ -147,6 +180,43 @@ export function connectPoseSocket(role, {
         return;
       }
 
+      if (message?.type === "lobby-state") {
+        if (!isLobbyState(message)) {
+          console.warn("Ignoring malformed lobby state from WebSocket server.");
+          return;
+        }
+        onLobbyState(message);
+        return;
+      }
+
+      if (message?.type === "intro-start") {
+        if (!isIntroStart(message)) {
+          console.warn("Ignoring malformed intro event from WebSocket server.");
+          return;
+        }
+        onIntroStart(message);
+        return;
+      }
+
+      if (message?.type === "game-started") {
+        onGameStarted();
+        return;
+      }
+
+      if (message?.type === "game-reset") {
+        onGameReset();
+        return;
+      }
+
+      if (message?.type === "start-rejected") {
+        if (!["not-ready", "already-started"].includes(message.reason)) {
+          console.warn("Ignoring malformed start rejection from WebSocket server.");
+          return;
+        }
+        onStartRejected(message);
+        return;
+      }
+
       if (message?.type === "shot-fired") {
         if (!isShotFired(message)) {
           console.warn("Ignoring malformed shot event from WebSocket server.");
@@ -175,7 +245,10 @@ export function connectPoseSocket(role, {
       }
 
       if (message?.type === "punch-result") {
-        if (typeof message.hit !== "boolean" || (message.hit === false && typeof message.reason !== "string")) {
+        if (message.hit !== false
+          || !["not-ready", "out-of-range", "reloading", "round-over"].includes(message.reason)
+          || !Number.isFinite(message.retryAfterMs)
+          || message.retryAfterMs < 0) {
           console.warn("Ignoring malformed punch result from WebSocket server.");
           return;
         }
@@ -251,6 +324,16 @@ export function connectPoseSocket(role, {
         || lineId >= talkerLines.length
         || socket.readyState !== WebSocket.OPEN) return false;
       socket.send(JSON.stringify({ type: "talk", lineId }));
+      return true;
+    },
+    sendStartGame() {
+      if (role !== "monster" || socket.readyState !== WebSocket.OPEN) return false;
+      socket.send(JSON.stringify({ type: "start-game" }));
+      return true;
+    },
+    sendIntroFinished() {
+      if (socket.readyState !== WebSocket.OPEN) return false;
+      socket.send(JSON.stringify({ type: "intro-finished" }));
       return true;
     },
     close() {

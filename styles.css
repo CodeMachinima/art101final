@@ -91,6 +91,13 @@ a.role-tile:hover, a.role-tile:focus-visible {
   background: #777;
 }
 
+.start-guidance {
+  margin: 20px 0 0;
+  color: #bfbfbf;
+  font: 14px/1.5 Arial, Helvetica, sans-serif;
+  text-align: center;
+}
+
 .hallway-page {
   height: 100%;
   overflow: hidden;
@@ -556,6 +563,164 @@ a.role-tile:hover, a.role-tile:focus-visible {
   text-align: center;
   text-shadow: 0 1px 8px #000;
   transform: translate(-50%, -50%);
+}
+
+.lobby-screen,
+.intro-screen,
+.ending-screen {
+  position: fixed;
+  z-index: 20;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgba(0, 0, 0, 0.96);
+  color: #f4f4f4;
+  font-family: Arial, Helvetica, sans-serif;
+  text-align: center;
+}
+
+.lobby-screen[hidden],
+.intro-screen[hidden],
+.ending-screen[hidden] {
+  display: none;
+}
+
+.lobby-card {
+  width: min(100%, 440px);
+}
+
+.lobby-card h1 {
+  margin: 0 0 14px;
+  font-size: clamp(24px, 5vw, 36px);
+  letter-spacing: 0.14em;
+}
+
+.lobby-back {
+  display: inline-block;
+  margin-bottom: 20px;
+  color: #bcbcbc;
+  font-size: 13px;
+  text-decoration: none;
+}
+
+.lobby-back:hover,
+.lobby-back:focus-visible {
+  color: #fff;
+  text-decoration: underline;
+}
+
+.lobby-card p.lobby-role {
+  color: #eee;
+  font-weight: 700;
+}
+
+.lobby-card p {
+  margin: 0 auto 20px;
+  color: #c9c9c9;
+  font-size: 15px;
+  line-height: 1.5;
+}
+
+.role-readiness {
+  display: grid;
+  gap: 8px;
+  margin: 0 auto 20px;
+  padding: 0;
+  list-style: none;
+  text-align: left;
+}
+
+.role-readiness li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 11px;
+  border: 1px solid #444;
+  color: #aaa;
+  font-size: 14px;
+}
+
+.role-readiness li[data-ready="true"] {
+  border-color: #3a8057;
+  color: #a9e3bd;
+}
+
+.role-readiness li[data-current="true"] {
+  box-shadow: inset 3px 0 #f4f4f4;
+}
+
+.role-readiness .readiness-state {
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.start-game-button {
+  min-width: 180px;
+  padding: 13px 18px;
+  border: 1px solid #777;
+  background: #161616;
+  color: #f5f5f5;
+  font: 700 13px Arial, Helvetica, sans-serif;
+  letter-spacing: 0.12em;
+  cursor: pointer;
+}
+
+.start-game-button:hover:not(:disabled),
+.start-game-button:focus-visible {
+  border-color: #fff;
+  background: #242424;
+}
+
+.start-game-button:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 3px;
+}
+
+.start-game-button:disabled {
+  color: #777;
+  cursor: not-allowed;
+}
+
+.intro-screen {
+  z-index: 30;
+  background: #000;
+}
+
+.intro-screen p {
+  max-width: min(90vw, 820px);
+  margin: 0;
+  color: #f5f5f5;
+  font-size: clamp(22px, 4vw, 38px);
+  line-height: 1.35;
+  letter-spacing: 0.04em;
+}
+
+.ending-screen {
+  z-index: 40;
+  background: #fff;
+  color: #111;
+  opacity: 0;
+  transition: opacity 1.2s ease;
+}
+
+.ending-screen.is-visible {
+  opacity: 1;
+}
+
+.ending-screen p {
+  max-width: min(90vw, 820px);
+  margin: 0;
+  color: #111;
+  font: 500 clamp(22px, 4vw, 38px)/1.35 Arial, Helvetica, sans-serif;
+  text-align: center;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ending-screen {
+    transition-duration: 0s;
+  }
 }
 
 .impact-flash {

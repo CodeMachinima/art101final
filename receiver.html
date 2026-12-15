@@ -54,6 +54,21 @@
       <span class="shooter-crosshair" id="shooter-crosshair" hidden aria-hidden="true"></span>
       <div class="speech-bubble space-speech-bubble" id="speech-bubble" hidden role="status" aria-live="polite"></div>
       <div class="round-outcome" id="round-outcome" hidden role="status" aria-live="assertive"></div>
+      <section class="lobby-screen" id="ready-screen" aria-labelledby="ready-title">
+        <div class="lobby-card">
+          <a class="lobby-back" href="./index.html">Change role</a>
+          <h1 id="ready-title">GET READY</h1>
+          <p class="lobby-role" id="lobby-role"></p>
+          <p id="lobby-message">Waiting for the other roles to join. Only the Monster can start.</p>
+          <ul class="role-readiness" id="role-readiness"></ul>
+        </div>
+      </section>
+      <section class="intro-screen" id="intro-screen" hidden aria-live="assertive">
+        <p id="intro-line"></p>
+      </section>
+      <section class="ending-screen" id="ending-screen" hidden role="status" aria-live="assertive" aria-atomic="true">
+        <p id="ending-line"></p>
+      </section>
       <p class="scene-controls">W A S D to move · Click and drag to look</p>
     </main>
     <script type="module" src="./receiver.js"></script>

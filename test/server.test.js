@@ -5,7 +5,7 @@ import WebSocket from "ws";
 import { createProjectServer } from "../server.js";
 
 async function startProjectServer(t, options) {
-  const project = createProjectServer(options);
+  const project = createProjectServer({ startInLobby: false, ...options });
   await new Promise((resolve, reject) => {
     project.httpServer.once("error", reject);
     project.httpServer.listen(0, "127.0.0.1", resolve);
@@ -260,6 +260,84 @@ test("resolves shooter hits, enforces reload, and shares health only with receiv
   assert.deepEqual(monster.messages, []);
 });
 
+test("damages the monster after a sustained recording-camera stare and stops when it looks away", async (t) => {
+  let currentTime = 1000;
+  const { socketUrl } = await startProjectServer(t, { now: () => currentTime });
+  const monster = await connectRole(socketUrl, "monster");
+  const recorder = await connectRole(socketUrl, "recorder");
+  assert.deepEqual(await recorder.nextMessage(), {
+    type: "game-state",
+    maxHealth: 1000,
+    health: 1000,
+    phase: "playing",
+  });
+
+  const recorderPose = (recording) => ({
+    type: "player-pose",
+    role: "recorder",
+    position: { x: 0, z: 10 },
+    yaw: 0,
+    pitch: 0,
+    moving: false,
+    recording,
+  });
+  const monsterPose = (yaw = Math.PI) => ({
+    type: "monster-pose",
+    position: { x: 0, z: 6 },
+    yaw,
+    pitch: 0,
+    moving: false,
+  });
+  async function sendRecorderPose(recording) {
+    const pose = recorderPose(recording);
+    recorder.socket.send(JSON.stringify(pose));
+    assert.deepEqual(await monster.nextMessage(), pose);
+  }
+  async function sendMonsterPose(yaw = Math.PI, expectedHealth) {
+    const pose = monsterPose(yaw);
+    monster.socket.send(JSON.stringify(pose));
+    assert.deepEqual(await recorder.nextMessage(), pose);
+    if (expectedHealth !== undefined) {
+      assert.deepEqual(await recorder.nextMessage(), {
+        type: "game-state",
+        maxHealth: 1000,
+        health: expectedHealth,
+        phase: "playing",
+      });
+    }
+  }
+
+  await sendRecorderPose(false);
+  await sendMonsterPose();
+  currentTime += 1;
+  await sendRecorderPose(true);
+  await sendMonsterPose();
+
+  for (let elapsed = 200; elapsed <= 10000; elapsed += 200) {
+    currentTime = 1001 + elapsed;
+    await sendMonsterPose(Math.PI, elapsed === 10000 ? 990 : undefined);
+    await sendRecorderPose(true);
+  }
+  for (let elapsed = 10200; elapsed <= 11000; elapsed += 200) {
+    currentTime = 1001 + elapsed;
+    await sendMonsterPose(Math.PI, elapsed === 11000 ? 980 : undefined);
+    await sendRecorderPose(true);
+  }
+
+  currentTime += 200;
+  await sendMonsterPose(0);
+  await sendRecorderPose(true);
+  for (let elapsed = 200; elapsed <= 5000; elapsed += 200) {
+    currentTime += 200;
+    await sendMonsterPose(0);
+    await sendRecorderPose(true);
+  }
+
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.deepEqual(monster.messages, []);
+  assert.deepEqual(recorder.messages, []);
+});
+
 test("rejects shots from non-shooter roles", async (t) => {
   const { socketUrl } = await startProjectServer(t);
   const recorder = await connectRole(socketUrl, "recorder");
@@ -360,7 +438,8 @@ test("stops the monster when its shared health reaches zero", async (t) => {
 });
 
 test("applies one charged fighter punch per release with matching screen effects", async (t) => {
-  const { socketUrl } = await startProjectServer(t);
+  let currentTime = 1000;
+  const { socketUrl } = await startProjectServer(t, { now: () => currentTime });
   const monster = await connectRole(socketUrl, "monster");
   const fighter = await connectRole(socketUrl, "uncontrollable");
   const receivers = [
@@ -420,6 +499,7 @@ test("applies one charged fighter punch per release with matching screen effects
       type: "punch-fired",
       role: "uncontrollable",
       heldMs: expected.heldMs,
+      reloadTimeMs: 5000,
       damage: expected.damage,
       blurMs: expected.blurMs,
       shakeMs: expected.shakeMs,
@@ -444,6 +524,16 @@ test("applies one charged fighter punch per release with matching screen effects
       health: expected.health,
       phase: "playing",
     });
+
+    currentTime += 1;
+    fighter.socket.send(JSON.stringify({ type: "punch", heldMs: expected.heldMs }));
+    assert.deepEqual(await fighter.nextMessage(), {
+      type: "punch-result",
+      hit: false,
+      reason: "reloading",
+      retryAfterMs: 4999,
+    });
+    currentTime += 4999;
   }
 
   await new Promise((resolve) => setTimeout(resolve, 10));
@@ -451,7 +541,8 @@ test("applies one charged fighter punch per release with matching screen effects
 });
 
 test("fighter punches only damage the monster at close range", async (t) => {
-  const { socketUrl } = await startProjectServer(t);
+  let currentTime = 1000;
+  const { socketUrl } = await startProjectServer(t, { now: () => currentTime });
   const monster = await connectRole(socketUrl, "monster");
   const fighter = await connectRole(socketUrl, "uncontrollable");
   await fighter.nextMessage();
@@ -480,6 +571,14 @@ test("fighter punches only damage the monster at close range", async (t) => {
     type: "punch-result",
     hit: false,
     reason: "out-of-range",
+    retryAfterMs: 5000,
+  });
+  fighter.socket.send(JSON.stringify({ type: "punch", heldMs: 60000 }));
+  assert.deepEqual(await fighter.nextMessage(), {
+    type: "punch-result",
+    hit: false,
+    reason: "reloading",
+    retryAfterMs: 5000,
   });
 
   const newReceiver = await connectRole(socketUrl, "talker");
@@ -625,6 +724,83 @@ test("rejects talk requests from roles other than the talker", async (t) => {
   const closed = once(shooter.socket, "close");
   shooter.socket.send(JSON.stringify({ type: "talk", lineId: 0 }));
 
+  const [code] = await closed;
+  assert.equal(code, 1008);
+});
+
+test("the lobby waits for every role and only the monster can start the intro", async (t) => {
+  const { socketUrl } = await startProjectServer(t, {
+    startInLobby: true,
+    introLineDurationMs: 1,
+  });
+  const roles = ["monster", "recorder", "uncontrollable", "shooter", "talker"];
+  const clients = [];
+  for (const role of roles) clients.push(await connectRole(socketUrl, role));
+  await new Promise((resolve) => setTimeout(resolve, 10));
+
+  for (const receiver of clients.slice(1)) {
+    const initialState = receiver.messages.find((message) => message.type === "game-state");
+    assert.deepEqual(initialState, {
+      type: "game-state",
+      maxHealth: 1000,
+      health: 1000,
+      phase: "lobby",
+    });
+  }
+  const currentLobbyState = clients[0].messages
+    .filter((message) => message.type === "lobby-state")
+    .at(-1);
+  assert.equal(currentLobbyState.canStart, true);
+  assert.deepEqual(new Set(currentLobbyState.connectedRoles), new Set(roles));
+
+  clients.forEach((client) => { client.messages.length = 0; });
+  clients[0].socket.send(JSON.stringify({ type: "start-game" }));
+  for (const client of clients) {
+    assert.equal((await client.nextMessage()).phase, "intro");
+    assert.deepEqual(await client.nextMessage(), {
+      type: "intro-start",
+      lineDurationMs: 1,
+      lineCount: 3,
+    });
+  }
+
+  for (const client of clients.slice(0, -1)) {
+    client.socket.send(JSON.stringify({ type: "intro-finished" }));
+  }
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.ok(clients.every((client) => client.messages.length === 0));
+
+  clients.at(-1).socket.send(JSON.stringify({ type: "intro-finished" }));
+  for (const receiver of clients.slice(1)) {
+    assert.deepEqual(await receiver.nextMessage(), {
+      type: "game-state",
+      maxHealth: 1000,
+      health: 1000,
+      phase: "playing",
+    });
+    assert.deepEqual(await receiver.nextMessage(), { type: "game-started" });
+  }
+  assert.deepEqual(await clients[0].nextMessage(), { type: "game-started" });
+});
+
+test("the monster cannot start until every role is connected", async (t) => {
+  const { socketUrl } = await startProjectServer(t, { startInLobby: true });
+  const monster = await connectRole(socketUrl, "monster");
+  const recorder = await connectRole(socketUrl, "recorder");
+  await recorder.nextMessage();
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  monster.messages.length = 0;
+  recorder.messages.length = 0;
+
+  monster.socket.send(JSON.stringify({ type: "start-game" }));
+  assert.equal((await monster.nextMessage()).type, "lobby-state");
+  assert.deepEqual(await monster.nextMessage(), {
+    type: "start-rejected",
+    reason: "not-ready",
+  });
+
+  const closed = once(recorder.socket, "close");
+  recorder.socket.send(JSON.stringify({ type: "start-game" }));
   const [code] = await closed;
   assert.equal(code, 1008);
 });

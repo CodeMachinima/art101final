@@ -3,10 +3,11 @@ import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { WebSocket, WebSocketServer } from "ws";
-import { talkerLines } from "./players.js";
+import { recorderGaze, talkerLines } from "./players.js";
 
 const port = Number(process.env.PORT ?? 8080);
 const roles = new Set(["monster", "recorder", "uncontrollable", "shooter", "talker"]);
+const roleList = [...roles];
 const receiverRoles = new Set(["recorder", "uncontrollable", "shooter", "talker"]);
 const maxHealth = 1000;
 const reloadTimeMs = 5000;
@@ -16,6 +17,7 @@ const talkDurationMs = 5000;
 const talkCooldownMs = 3000;
 const talkBubbleHeight = 2.8;
 const talkAimTolerance = Math.cos(Math.PI / 18);
+const recorderGazeTolerance = Math.cos(recorderGaze.angleRadians);
 const assets = new Map([
   ["/", ["index.html", "text/html; charset=utf-8"]],
   ["/index.html", ["index.html", "text/html; charset=utf-8"]],
@@ -115,12 +117,30 @@ function getShotImpact(shooterPose, monsterPose) {
   };
 }
 
-export function createProjectServer({ random = Math.random, now = Date.now } = {}) {
+export function createProjectServer({
+  random = Math.random,
+  now = Date.now,
+  startInLobby = true,
+  introLineDurationMs = 2500,
+} = {}) {
+  if (typeof startInLobby !== "boolean") {
+    throw new TypeError("startInLobby must be a boolean.");
+  }
+  if (!Number.isInteger(introLineDurationMs) || introLineDurationMs < 1 || introLineDurationMs > 10000) {
+    throw new RangeError("introLineDurationMs must be an integer between 1 and 10000.");
+  }
+
   let latestMonsterPose = null;
+  let latestMonsterPoseAt = null;
   const latestPlayerPoses = new Map();
+  let latestRecorderPoseAt = null;
+  let recorderStareStartedAt = null;
+  let nextRecorderDamageAt = null;
   const lastShotAtByRole = new Map();
+  const lastPunchAtByRole = new Map();
+  const introFinishedRoles = new Set();
   let health = maxHealth;
-  let phase = "playing";
+  let phase = startInLobby ? "lobby" : "playing";
   let nextShotId = 1;
   let nextTalkAt = 0;
   let nextTalkId = 1;
@@ -177,6 +197,73 @@ export function createProjectServer({ random = Math.random, now = Date.now } = {
     }
   }
 
+  function getConnectedRoles() {
+    return new Set(
+      [...websocketServer.clients]
+        .filter((client) => client.readyState === WebSocket.OPEN)
+        .map((client) => client.role),
+    );
+  }
+
+  function hasAllRolesConnected() {
+    const connectedRoles = getConnectedRoles();
+    return roleList.every((role) => connectedRoles.has(role));
+  }
+
+  function sendLobbyState() {
+    if (!startInLobby) return;
+    const connectedRoles = [...getConnectedRoles()];
+    sendToAll({
+      type: "lobby-state",
+      phase,
+      connectedRoles,
+      requiredRoles: roleList,
+      canStart: phase === "lobby" && roleList.every((role) => connectedRoles.includes(role)),
+    });
+  }
+
+  function rejectStart(client, reason) {
+    client.send(JSON.stringify({ type: "start-rejected", reason }));
+  }
+
+  function handleStartGame(client) {
+    if (phase !== "lobby") {
+      rejectStart(client, "already-started");
+      return;
+    }
+    if (!hasAllRolesConnected()) {
+      sendLobbyState();
+      rejectStart(client, "not-ready");
+      return;
+    }
+
+    phase = "intro";
+    introFinishedRoles.clear();
+    sendLobbyState();
+    sendToAll({ type: "intro-start", lineDurationMs: introLineDurationMs, lineCount: 3 });
+  }
+
+  function handleIntroFinished(client) {
+    if (phase !== "intro") return;
+    introFinishedRoles.add(client.role);
+    const connectedRoles = getConnectedRoles();
+    const allReady = roleList.every((role) => connectedRoles.has(role) && introFinishedRoles.has(role));
+    if (!allReady) return;
+
+    phase = "playing";
+    sendToReceivers(getGameState());
+    sendToAll({ type: "game-started" });
+    sendLobbyState();
+  }
+
+  function sendIntroStart(client) {
+    client.send(JSON.stringify({
+      type: "intro-start",
+      lineDurationMs: introLineDurationMs,
+      lineCount: 3,
+    }));
+  }
+
   function getGameState() {
     return { type: "game-state", maxHealth, health, phase };
   }
@@ -186,6 +273,7 @@ export function createProjectServer({ random = Math.random, now = Date.now } = {
     phase = nextPhase;
     sendToReceivers(getGameState());
     sendToAll({ type: "round-over", outcome: phase });
+    sendLobbyState();
   }
 
   function handleShot(client) {
@@ -245,22 +333,36 @@ export function createProjectServer({ random = Math.random, now = Date.now } = {
     }
 
     if (phase !== "playing") {
-      client.send(JSON.stringify({ type: "punch-result", hit: false, reason: "round-over" }));
+      client.send(JSON.stringify({ type: "punch-result", hit: false, reason: "round-over", retryAfterMs: 0 }));
+      return;
+    }
+
+    const currentTime = now();
+    const lastPunchAt = lastPunchAtByRole.get(client.role);
+    const retryAfterMs = lastPunchAt === undefined ? 0 : reloadTimeMs - (currentTime - lastPunchAt);
+    if (retryAfterMs > 0) {
+      client.send(JSON.stringify({ type: "punch-result", hit: false, reason: "reloading", retryAfterMs }));
       return;
     }
 
     const fighterPose = latestPlayerPoses.get("uncontrollable");
     if (!fighterPose || !latestMonsterPose) {
-      client.send(JSON.stringify({ type: "punch-result", hit: false, reason: "not-ready" }));
+      client.send(JSON.stringify({ type: "punch-result", hit: false, reason: "not-ready", retryAfterMs: 0 }));
       return;
     }
 
+    lastPunchAtByRole.set(client.role, currentTime);
     const distance = Math.hypot(
       fighterPose.position.x - latestMonsterPose.position.x,
       fighterPose.position.z - latestMonsterPose.position.z,
     );
     if (distance > punchRange) {
-      client.send(JSON.stringify({ type: "punch-result", hit: false, reason: "out-of-range" }));
+      client.send(JSON.stringify({
+        type: "punch-result",
+        hit: false,
+        reason: "out-of-range",
+        retryAfterMs: reloadTimeMs,
+      }));
       return;
     }
 
@@ -270,6 +372,7 @@ export function createProjectServer({ random = Math.random, now = Date.now } = {
       type: "punch-fired",
       role: "uncontrollable",
       heldMs: Math.round(message.heldMs),
+      reloadTimeMs,
       damage: punchType.damage,
       blurMs: punchType.blurMs,
       shakeMs: punchType.shakeMs,
@@ -322,6 +425,70 @@ export function createProjectServer({ random = Math.random, now = Date.now } = {
 
     activeTalk.damageApplied = true;
     health = Math.max(0, health - 10);
+    if (health === 0) {
+      endGame("monster-stopped");
+    } else {
+      sendToReceivers(getGameState());
+    }
+  }
+
+  function isLookingAtRecordingPhone(monsterPose, recorderPose) {
+    const recorderSin = Math.sin(recorderPose.yaw);
+    const recorderCos = Math.cos(recorderPose.yaw);
+    const direction = {
+      x: recorderPose.position.x + 0.34 * recorderCos - 0.27 * recorderSin - monsterPose.position.x,
+      y: 1.28 - 1.68,
+      z: recorderPose.position.z - 0.34 * recorderSin - 0.27 * recorderCos - monsterPose.position.z,
+    };
+    const distance = Math.hypot(direction.x, direction.y, direction.z);
+    if (distance === 0 || distance > recorderGaze.maxDistance) return false;
+
+    const cosPitch = Math.cos(monsterPose.pitch);
+    const viewDirection = {
+      x: -Math.sin(monsterPose.yaw) * cosPitch,
+      y: Math.sin(monsterPose.pitch),
+      z: -Math.cos(monsterPose.yaw) * cosPitch,
+    };
+    const dot = (
+      direction.x * viewDirection.x
+      + direction.y * viewDirection.y
+      + direction.z * viewDirection.z
+    ) / distance;
+    return dot >= recorderGazeTolerance;
+  }
+
+  function resetRecorderStare() {
+    recorderStareStartedAt = null;
+    nextRecorderDamageAt = null;
+  }
+
+  function checkRecorderStare() {
+    const currentTime = now();
+    const recorderPose = latestPlayerPoses.get("recorder");
+    if (phase !== "playing"
+      || !latestMonsterPose
+      || !recorderPose?.recording
+      || latestMonsterPoseAt === null
+      || latestRecorderPoseAt === null
+      || currentTime - latestMonsterPoseAt > recorderGaze.maxPoseAgeMs
+      || currentTime - latestRecorderPoseAt > recorderGaze.maxPoseAgeMs
+      || !isLookingAtRecordingPhone(latestMonsterPose, recorderPose)) {
+      resetRecorderStare();
+      return;
+    }
+
+    if (recorderStareStartedAt === null) {
+      recorderStareStartedAt = currentTime;
+      nextRecorderDamageAt = currentTime + recorderGaze.durationMs;
+      return;
+    }
+    if (currentTime < nextRecorderDamageAt) return;
+
+    const damageTicks = Math.floor(
+      (currentTime - nextRecorderDamageAt) / recorderGaze.damageIntervalMs,
+    ) + 1;
+    health = Math.max(0, health - damageTicks * recorderGaze.damagePerSecond);
+    nextRecorderDamageAt += damageTicks * recorderGaze.damageIntervalMs;
     if (health === 0) {
       endGame("monster-stopped");
     } else {
@@ -399,6 +566,17 @@ export function createProjectServer({ random = Math.random, now = Date.now } = {
 
     client.role = role;
     client.on("error", (error) => console.error(`WebSocket client error (${role}):`, error));
+    client.on("close", () => {
+      if (!startInLobby) return;
+      if (phase === "intro" && !getConnectedRoles().has(role)) {
+        phase = "lobby";
+        introFinishedRoles.clear();
+        sendToAll({ type: "game-reset" });
+      }
+      sendLobbyState();
+    });
+
+    if (startInLobby && phase === "intro") introFinishedRoles.delete(role);
 
     if (receiverRoles.has(role)) client.send(JSON.stringify(getGameState()));
     if (latestMonsterPose) {
@@ -409,6 +587,10 @@ export function createProjectServer({ random = Math.random, now = Date.now } = {
         client.send(JSON.stringify(pose));
       }
     }
+    if (startInLobby) {
+      sendLobbyState();
+      if (phase === "intro") sendIntroStart(client);
+    }
     const activeTalkMessage = createActiveTalkMessage();
     if (activeTalkMessage) client.send(JSON.stringify(activeTalkMessage));
     client.on("message", (rawMessage) => {
@@ -418,6 +600,21 @@ export function createProjectServer({ random = Math.random, now = Date.now } = {
       } catch (error) {
         console.warn("Rejected malformed WebSocket JSON:", error);
         client.close(1007, "Invalid JSON");
+        return;
+      }
+
+      if (message?.type === "start-game") {
+        if (role !== "monster") {
+          console.warn(`Rejected start request from ${role}.`);
+          client.close(1008, "Only the monster can start the game");
+          return;
+        }
+        handleStartGame(client);
+        return;
+      }
+
+      if (message?.type === "intro-finished") {
+        handleIntroFinished(client);
         return;
       }
 
@@ -465,6 +662,7 @@ export function createProjectServer({ random = Math.random, now = Date.now } = {
           pitch: message.pitch,
           moving: message.moving,
         };
+        latestMonsterPoseAt = now();
         const serializedPose = JSON.stringify(latestMonsterPose);
 
         for (const receiver of websocketServer.clients) {
@@ -476,6 +674,7 @@ export function createProjectServer({ random = Math.random, now = Date.now } = {
           endGame("monster-escaped");
         }
         checkTalkHit();
+        checkRecorderStare();
         return;
       }
 
@@ -497,6 +696,7 @@ export function createProjectServer({ random = Math.random, now = Date.now } = {
         recording: message.recording,
       };
       latestPlayerPoses.set(role, playerPose);
+      if (role === "recorder") latestRecorderPoseAt = now();
       const serializedPose = JSON.stringify(playerPose);
 
       for (const receiver of websocketServer.clients) {
@@ -505,6 +705,7 @@ export function createProjectServer({ random = Math.random, now = Date.now } = {
         }
       }
       if (role === "talker") checkTalkHit();
+      if (role === "recorder") checkRecorderStare();
     });
   });
 

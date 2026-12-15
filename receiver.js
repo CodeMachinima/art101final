@@ -1,6 +1,12 @@
 import * as THREE from "https://esm.sh/three@0.170.0";
 import { connectPoseSocket } from "./network.js";
-import { playerRoles, talkerLines } from "./players.js";
+import {
+  endingSequences,
+  introSequences,
+  movementSpeeds,
+  playerRoles,
+  talkerLines,
+} from "./players.js";
 
 const mount = document.querySelector("#scene");
 const connectionStatus = document.querySelector("#connection-status");
@@ -11,6 +17,7 @@ const selectedRole = playerRoles[selectedRoleKey];
 const isTalker = selectedRoleKey === "talker";
 document.querySelector(".scene-role").textContent = selectedRole.name;
 document.title = `${selectedRole.name} - Space Encounter`;
+lobbyRole.textContent = `You are ${selectedRole.name}.`;
 const viewfinder = document.querySelector("#recorder-viewfinder");
 const recordingIndicator = document.querySelector("#recording-indicator");
 const recordingState = document.querySelector("#recording-state");
@@ -31,6 +38,14 @@ const talkerStatus = document.querySelector("#talker-status");
 const talkerSpeakButton = document.querySelector("#talker-speak");
 const speechBubble = document.querySelector("#speech-bubble");
 const roundOutcome = document.querySelector("#round-outcome");
+const readyScreen = document.querySelector("#ready-screen");
+const lobbyMessage = document.querySelector("#lobby-message");
+const lobbyRole = document.querySelector("#lobby-role");
+const roleReadiness = document.querySelector("#role-readiness");
+const introScreen = document.querySelector("#intro-screen");
+const introLine = document.querySelector("#intro-line");
+const endingScreen = document.querySelector("#ending-screen");
+const endingLine = document.querySelector("#ending-line");
 viewfinder.hidden = !isRecorder;
 shooterHud.hidden = !isShooter;
 shooterCrosshair.hidden = !isShooter;
@@ -602,14 +617,92 @@ const laserColors = {
   green: 0x62f28a,
   purple: 0xc36aff,
 };
-let gamePhase = "playing";
+let gamePhase = "lobby";
 let nextShotAt = 0;
 let shooterStatusUntil = 0;
 let fighterChargeStartedAt = null;
 let fighterStatusUntil = 0;
+let nextPunchAt = 0;
 let nextTalkAt = 0;
 let talkerStatusUntil = 0;
 let activeSpeech = null;
+let introTimer = 0;
+let endingTimer = 0;
+let endingStarted = false;
+const readinessRoles = [["monster", "The Monster"], ...Object.entries(playerRoles).map(([role, playerRole]) => [role, playerRole.name])];
+const speechBubbleAnchor = new THREE.Vector3();
+const keys = new Set();
+
+function updateLobbyScreen(state) {
+  gamePhase = state.phase;
+  const connectedRoles = new Set(state.connectedRoles);
+  roleReadiness.replaceChildren(...readinessRoles.map(([role, name]) => {
+    const item = document.createElement("li");
+    const isReady = connectedRoles.has(role);
+    item.dataset.ready = String(isReady);
+    item.dataset.current = String(role === selectedRoleKey);
+    const label = document.createElement("span");
+    label.textContent = name;
+    const status = document.createElement("span");
+    status.className = "readiness-state";
+    status.textContent = isReady ? "READY" : "WAITING";
+    item.append(label, status);
+    return item;
+  }));
+  lobbyMessage.textContent = state.canStart
+    ? "All five roles are connected. Waiting for The Monster to start."
+    : "Waiting for all five roles to connect. Only the Monster can start.";
+
+  if (state.phase === "lobby") {
+    window.clearTimeout(introTimer);
+    keys.clear();
+    setRecording(false);
+    introScreen.hidden = true;
+    readyScreen.hidden = false;
+  } else if (state.phase === "playing" || state.phase === "monster-stopped" || state.phase === "monster-escaped") {
+    readyScreen.hidden = true;
+    introScreen.hidden = true;
+  }
+}
+
+function playIntro({ lineDurationMs }) {
+  window.clearTimeout(introTimer);
+  gamePhase = "intro";
+  keys.clear();
+  readyScreen.hidden = true;
+  introScreen.hidden = false;
+  let index = 0;
+
+  function showNextLine() {
+    if (index >= introSequences.receiver.length) {
+      introLine.textContent = "";
+      if (!poseConnection.sendIntroFinished()) introLine.textContent = "Waiting for connection…";
+      return;
+    }
+    introLine.textContent = introSequences.receiver[index];
+    index += 1;
+    introTimer = window.setTimeout(showNextLine, lineDurationMs);
+  }
+
+  showNextLine();
+}
+
+function resetToLobby() {
+  window.clearTimeout(introTimer);
+  window.clearTimeout(endingTimer);
+  endingStarted = false;
+  gamePhase = "lobby";
+  keys.clear();
+  nextPunchAt = 0;
+  setRecording(false);
+  roundOutcome.hidden = true;
+  introScreen.hidden = true;
+  endingScreen.hidden = true;
+  endingScreen.classList.remove("is-visible");
+  readyScreen.hidden = false;
+  updateShooterControls();
+  updateTalkerControls();
+}
 
 function punchDamageForCharge(heldMs) {
   if (heldMs >= 60000) return 50;
@@ -621,6 +714,12 @@ function punchDamageForCharge(heldMs) {
 
 function updateFighterCharge() {
   if (!isFighter) return;
+  const remaining = Math.max(0, Math.ceil((nextPunchAt - Date.now()) / 1000));
+  if (remaining > 0) {
+    fighterChargeMeter.value = 0;
+    fighterChargeLabel.textContent = `RELOADING · ${remaining}s`;
+    return;
+  }
   if (fighterChargeStartedAt !== null) {
     const heldMs = Math.min(60000, performance.now() - fighterChargeStartedAt);
     fighterChargeMeter.value = heldMs;
@@ -637,7 +736,11 @@ function updateTalkerControls() {
   if (!isTalker) return;
   const remaining = Math.max(0, Math.ceil((nextTalkAt - Date.now()) / 1000));
   talkerSpeakButton.disabled = gamePhase !== "playing" || remaining > 0;
-  if (gamePhase !== "playing") {
+  if (gamePhase === "lobby") {
+    talkerStatus.textContent = "WAITING TO START";
+  } else if (gamePhase === "intro") {
+    talkerStatus.textContent = "GAME STARTING";
+  } else if (gamePhase !== "playing") {
     talkerStatus.textContent = "ROUND OVER";
   } else if (remaining > 0) {
     talkerStatus.textContent = `NEXT SPEECH IN ${remaining}s`;
@@ -724,6 +827,7 @@ function cancelFighterCharge() {
 
 function showRoundOutcome(outcome) {
   gamePhase = outcome;
+  keys.clear();
   roundOutcome.hidden = false;
   roundOutcome.textContent = outcome === "monster-stopped"
     ? "THE MONSTER WAS STOPPED"
@@ -735,8 +839,14 @@ function updateShooterControls() {
   if (!isShooter) return;
   const remaining = Math.max(0, Math.ceil((nextShotAt - Date.now()) / 1000));
   fireButton.disabled = gamePhase !== "playing" || remaining > 0;
-  fireButton.textContent = remaining > 0 ? `RELOADING · ${remaining}s` : "FIRE LASER";
-  if (gamePhase !== "playing") {
+  fireButton.textContent = gamePhase === "lobby"
+    ? "WAITING TO START"
+    : gamePhase === "intro"
+      ? "GAME STARTING"
+      : remaining > 0 ? `RELOADING · ${remaining}s` : "FIRE LASER";
+  if (gamePhase === "lobby" || gamePhase === "intro") {
+    shooterStatus.textContent = "WAITING TO START";
+  } else if (gamePhase !== "playing") {
     shooterStatus.textContent = "ROUND OVER";
   } else if (Date.now() >= shooterStatusUntil) {
     shooterStatus.textContent = "SPACE TO FIRE";
@@ -795,6 +905,29 @@ function fireLaser() {
   updateShooterControls();
 }
 
+function playEndingSequence(lines) {
+  if (endingStarted) return;
+  endingStarted = true;
+  window.clearTimeout(introTimer);
+  gamePhase = "monster-stopped";
+  keys.clear();
+  dragging = false;
+  previousPointer = null;
+  roundOutcome.hidden = true;
+  readyScreen.hidden = true;
+  introScreen.hidden = true;
+  endingScreen.hidden = false;
+  window.requestAnimationFrame(() => endingScreen.classList.add("is-visible"));
+
+  let index = 0;
+  function showNextLine() {
+    endingLine.textContent = lines[index];
+    index += 1;
+    if (index < lines.length) endingTimer = window.setTimeout(showNextLine, 2500);
+  }
+  showNextLine();
+}
+
 const selectedAstronaut = team.find(({ role }) => role === selectedRoleKey) ?? team[0];
 const player = {
   x: selectedAstronaut.x,
@@ -806,12 +939,37 @@ camera.position.set(player.x, 1.68, player.z);
 camera.rotation.set(player.pitch, player.yaw, 0);
 let hasRemoteMonsterPose = false;
 const poseConnection = connectPoseSocket(selectedRoleKey, {
+  onLobbyState(state) {
+    updateLobbyScreen(state);
+  },
+  onIntroStart: playIntro,
+  onGameStarted() {
+    window.clearTimeout(introTimer);
+    gamePhase = "playing";
+    keys.clear();
+    introScreen.hidden = true;
+    readyScreen.hidden = true;
+    updateShooterControls();
+    updateTalkerControls();
+  },
+  onGameReset: resetToLobby,
+  onStartRejected(rejection) {
+    lobbyMessage.textContent = rejection.reason === "not-ready"
+      ? "Every role must connect before the Monster can start."
+      : "The game has already started.";
+  },
   onGameState(state) {
     healthMeter.max = state.maxHealth;
     healthMeter.value = state.health;
     healthValue.textContent = `${state.health.toLocaleString()} / ${state.maxHealth.toLocaleString()} HP`;
     gamePhase = state.phase;
-    if (gamePhase !== "playing") showRoundOutcome(gamePhase);
+    if (gamePhase === "monster-stopped") {
+      playEndingSequence(endingSequences.receiver);
+      return;
+    }
+    if (gamePhase === "monster-escaped") {
+      showRoundOutcome(gamePhase);
+    }
     updateShooterControls();
     updateTalkerControls();
   },
@@ -863,14 +1021,18 @@ const poseConnection = connectPoseSocket(selectedRoleKey, {
     const fighter = astronauts.get("uncontrollable");
     if (fighter) fighter.userData.punchStartedAt = performance.now();
     if (fighterViewFists) fighterViewFists.userData.punchStartedAt = performance.now();
+    if (isFighter) nextPunchAt = Date.now() + punch.reloadTimeMs;
   },
   onPunchResult(result) {
     if (!isFighter || result.hit) return;
+    nextPunchAt = Date.now() + result.retryAfterMs;
     const status = result.reason === "out-of-range"
       ? "GET CLOSER TO THE MONSTER"
-      : result.reason === "not-ready"
-        ? "WAITING FOR PLAYER SYNC"
-        : "ROUND OVER";
+      : result.reason === "reloading"
+        ? "PUNCH RELOADING"
+        : result.reason === "not-ready"
+          ? "WAITING FOR PLAYER SYNC"
+          : "ROUND OVER";
     setFighterChargeMessage(status);
   },
   onTalkFired(talk) {
@@ -888,6 +1050,10 @@ const poseConnection = connectPoseSocket(selectedRoleKey, {
     updateTalkerControls();
   },
   onRoundOver(result) {
+    if (result.outcome === "monster-stopped") {
+      playEndingSequence(endingSequences.receiver);
+      return;
+    }
     showRoundOutcome(result.outcome);
     updateTalkerControls();
   },
@@ -901,14 +1067,13 @@ const poseConnection = connectPoseSocket(selectedRoleKey, {
     connectionStatus.textContent = messages[status] ?? status;
   },
 });
-const keys = new Set();
-const movementSpeed = 0.82;
+const movementSpeed = movementSpeeds.receiver;
 let isRecording = false;
 let dragging = false;
 let previousPointer = null;
 
 function setRecording(value) {
-  if (!isRecorder) return;
+  if (!isRecorder || (value && gamePhase !== "playing")) return;
   isRecording = value;
   recordingIndicator.hidden = !value;
   recordingState.textContent = value ? "REC" : "STANDBY";
@@ -933,7 +1098,7 @@ talkerSpeakButton.addEventListener("click", speak);
 
 renderer.domElement.addEventListener("pointerdown", (event) => {
   if (event.button === 0) setRecording(true);
-  if (event.button === 0 && isFighter && gamePhase === "playing") {
+  if (event.button === 0 && isFighter && gamePhase === "playing" && Date.now() >= nextPunchAt) {
     fighterChargeStartedAt = performance.now();
   }
   dragging = true;
@@ -975,6 +1140,8 @@ document.addEventListener("keydown", (event) => {
     return;
   }
 
+  if (gamePhase !== "playing") return;
+
   const key = event.key.toLowerCase();
   if (["w", "a", "s", "d", "arrowup", "arrowdown", "arrowleft", "arrowright"].includes(key)) {
     event.preventDefault();
@@ -995,8 +1162,13 @@ const clock = new THREE.Clock();
 let lastShooterHudUpdate = 0;
 function animate() {
   const delta = Math.min(clock.getDelta(), 0.05);
-  const forward = Number(keys.has("w") || keys.has("arrowup")) - Number(keys.has("s") || keys.has("arrowdown"));
-  const strafe = Number(keys.has("d") || keys.has("arrowright")) - Number(keys.has("a") || keys.has("arrowleft"));
+  const isPlaying = gamePhase === "playing";
+  const forward = isPlaying
+    ? Number(keys.has("w") || keys.has("arrowup")) - Number(keys.has("s") || keys.has("arrowdown"))
+    : 0;
+  const strafe = isPlaying
+    ? Number(keys.has("d") || keys.has("arrowright")) - Number(keys.has("a") || keys.has("arrowleft"))
+    : 0;
   const length = Math.hypot(forward, strafe) || 1;
   player.x += (Math.cos(player.yaw) * strafe - Math.sin(player.yaw) * forward) / length * movementSpeed * delta;
   player.z += (-Math.sin(player.yaw) * strafe - Math.cos(player.yaw) * forward) / length * movementSpeed * delta;
@@ -1012,7 +1184,7 @@ function animate() {
     lastShooterHudUpdate = time;
   }
   if (!hasRemoteMonsterPose) {
-    monster.position.z = 6 + Math.min(time * 0.12, 3);
+    monster.position.z = 6 + Math.min(time * movementSpeeds.monster, 3);
     monster.userData.isMoving = true;
   }
   monsterLight.position.set(monster.position.x, 2.3, monster.position.z);
@@ -1022,7 +1194,7 @@ function animate() {
   camera.updateMatrixWorld();
   updateSpeechBubble();
 
-  if (time - lastPoseSentAt >= 0.05) {
+  if (isPlaying && time - lastPoseSentAt >= 0.05) {
     poseConnection.sendPlayerPose({
       position: { x: player.x, z: player.z },
       yaw: player.yaw,
